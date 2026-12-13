@@ -6,3 +6,5 @@ httpx>=0.27
 pytest>=8
 shapely>=2.0
 psycopg[binary]>=3.2
+opencv-python-headless>=4.9
+numpy>=1.26

@@ -144,6 +144,12 @@ held out of sales, and queued for review (catches GPS spoofing).
   retention purge (plus a sweep for any orphaned file), are never in the DB backups, are served `no-store`,
   and blocked-state sightings (e.g. GA) never get one because the sighting is refused. Clients can't choose
   the stored file name. Files live in the `photos` Docker volume (`PHOTO_DIR`).
+- **No faces in photos.** Devices blur faces before a photo is saved. The server checks again: every upload
+  is decoded, run through the same YuNet face detector (`app/faces.py`), any face found is pixelated and
+  blurred, and the photo is re-encoded without metadata before it is stored. Photos over `PHOTO_MAX_PIXELS`
+  (1280×1280) are refused before decoding. A face the server had to blur is audited
+  (`sighting.photo_faces_blurred`) so devices that skip the blur stand out. If the detector can't run the
+  upload gets 503 and the device retries; a production server refuses to start without it.
 - **Suppression list.** Suppressed plates return the same "no data" as unknown plates, so the buyer
   can't tell; the audit log records the real reason.
 - **Retention.** Sightings are deleted after 21 days by default (`DEFAULT_RETENTION_DAYS`), or a stricter
@@ -173,6 +179,9 @@ This program is free software: you can redistribute it and/or modify it under th
 General Public License as published by the Free Software Foundation, version 3 or (at your option) any later
 version. If you run a modified version as a network service, you must offer its source to its users.
 It is distributed WITHOUT ANY WARRANTY. See [LICENSE](LICENSE) for details.
+
+The face detector `app/data/face_detection_yunet_2023mar.onnx` is YuNet from the OpenCV Model Zoo, MIT license
+(see `app/data/YUNET_LICENSE.txt`).
 
 Production business settings (prices, fees, payout rules, anti-abuse limits) are deployment configuration
 and are not part of this repository; see "How money flows".

@@ -4,7 +4,7 @@ from sqlalchemy import update
 
 from app.db import utcnow
 from app.models import Sighting
-from tests.conftest import ADMIN, buy, jpeg, make_buyer, make_contributor, report
+from tests.conftest import ADMIN, buy, jpeg, make_buyer, make_contributor, report, served
 from tests.test_taskings import make_agency, task
 
 JPEG = {"Content-Type": "image/jpeg"}
@@ -31,7 +31,7 @@ def test_buyer_sees_photo_of_purchased_sighting_and_view_is_audited(client):
     assert rep["photo_url"] == f"/v1/purchases/{pid}/photo"
     img = client.get(rep["photo_url"], headers=b)
     assert img.status_code == 200 and img.headers["content-type"] == "image/jpeg"
-    assert img.content == jpeg(b"car") and "no-store" in img.headers["cache-control"]
+    assert img.content == served(jpeg(b"car")) and "no-store" in img.headers["cache-control"]
     assert "purchase.photo_viewed" in actions(client, target="ABC123")
 
 
@@ -71,7 +71,7 @@ def test_only_the_latest_photo_per_plate_is_kept(client, photo_dir):
     assert sorted(p.name for p in photo_dir.iterdir()) == [f"{new}.jpg"]           # old one deleted
     assert put_photo(client, c1, old).json()["error"] == "newer_photo_exists"       # can't come back
     pid = buy(client, b).json()["purchase_id"]
-    assert client.get(f"/v1/purchases/{pid}/photo", headers=b).content == jpeg(b"new")
+    assert client.get(f"/v1/purchases/{pid}/photo", headers=b).content == served(jpeg(b"new"))
     # Another plate is unaffected.
     other = report(client, c1, plate="XYZ789", lat=30.5)["sighting_id"]
     assert put_photo(client, c1, other).status_code == 200 and len(list(photo_dir.iterdir())) == 2
@@ -117,7 +117,7 @@ def test_police_alert_links_photo(client):
     assert hook["sighting"]["photo_url"] == f"/v1/taskings/{tid}/photo"
     assert client.get(f"/v1/taskings/{tid}/photo", headers=h).status_code == 404   # not uploaded yet
     put_photo(client, c, sid, jpeg(b"wanted"))
-    assert client.get(f"/v1/taskings/{tid}/photo", headers=h).content == jpeg(b"wanted")
+    assert client.get(f"/v1/taskings/{tid}/photo", headers=h).content == served(jpeg(b"wanted"))
     assert client.get(f"/v1/taskings/{tid}", headers=h).json()["latest_sighting"]["photo_url"]
     assert "tasking.photo_viewed" in actions(client, target="WANTED1")
 
@@ -127,3 +127,71 @@ def test_admin_can_review_flagged_photo(client):
     sid = report(client, c)["sighting_id"]
     put_photo(client, c, sid)
     assert client.get(f"/v1/admin/sightings/{sid}/photo", headers=ADMIN).status_code == 200
+
+
+# ------------------------------------------------------------------ server-side face check (app/faces.py)
+import numpy as np
+import pytest
+
+from app import faces, photos
+
+
+def test_face_model_is_bundled_and_loads():
+    assert faces.MODEL.is_file() and faces.available()
+
+
+def test_server_blurs_faces_the_device_missed_and_audits_it(client, photo_dir, monkeypatch):
+    import cv2
+    monkeypatch.setattr(faces, "detect", lambda img: [(20, 20, 80, 90)])
+    rng = np.random.default_rng(2)
+    img = rng.integers(0, 255, (192, 320, 3), dtype=np.uint8)
+    c, _ = make_contributor(client, "f@example.com")
+    sid = report(client, c)["sighting_id"]
+    r = put_photo(client, c, sid, cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 95])[1].tobytes())
+    assert r.status_code == 200 and r.json()["faces_blurred_by_server"] == 1
+    stored = cv2.imread(str(photo_dir / f"{sid}.jpg"))
+    assert stored[20:90, 20:80].std() < img[20:90, 20:80].std() / 3      # face area destroyed
+    assert "sighting.photo_faces_blurred" in actions(client, target="ABC123")
+
+
+def test_photo_is_reencoded_without_metadata(client, photo_dir):
+    payload = b"Exif\x00\x00GPS-SECRET-PAYLOAD"
+    exif = b"\xff\xe1" + (len(payload) + 2).to_bytes(2, "big") + payload
+    data = jpeg(b"car")
+    c, _ = make_contributor(client, "f@example.com")
+    sid = report(client, c)["sighting_id"]
+    assert put_photo(client, c, sid, data[:2] + exif + data[2:]).status_code == 200
+    assert b"GPS-SECRET" not in (photo_dir / f"{sid}.jpg").read_bytes()
+
+
+def test_no_face_check_means_upload_is_refused_and_retried(client, photo_dir, monkeypatch):
+    def broken(img):
+        raise faces.FaceCheckUnavailable("model missing")
+    monkeypatch.setattr(faces, "detect", broken)
+    c, _ = make_contributor(client, "f@example.com")
+    sid = report(client, c)["sighting_id"]
+    r = put_photo(client, c, sid, jpeg(b"car"))
+    assert r.status_code == 503 and not any(photo_dir.glob("*.jpg"))      # 5xx: the device keeps it and retries
+
+
+def test_huge_or_broken_images_are_refused_before_decoding(client):
+    import cv2
+    c, _ = make_contributor(client, "f@example.com")
+    sid = report(client, c)["sighting_id"]
+    big = cv2.imencode(".jpg", np.zeros((2000, 2000, 3), np.uint8), [cv2.IMWRITE_JPEG_QUALITY, 10])[1].tobytes()
+    assert put_photo(client, c, sid, big).json()["error"] == "bad_photo_size"
+    assert put_photo(client, c, sid, b"\xff\xd8\xff\xe0" + b"x" * 500 + b"\xff\xd9").status_code == 422
+
+
+def test_jpeg_size_reads_the_frame_header():
+    assert photos._jpeg_size(jpeg(b"car")) == (320, 192)
+    assert photos._jpeg_size(b"\xff\xd8\xff\xe0garbage") is None
+
+
+def test_production_refuses_to_start_without_face_check(monkeypatch):
+    from app.config import Settings
+    monkeypatch.setattr(faces, "available", lambda: False)
+    s = Settings()
+    s.app_env = "production"
+    with pytest.raises(RuntimeError, match="face detector"):
+        s.check_production()

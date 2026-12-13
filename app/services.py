@@ -265,10 +265,14 @@ def upload_photo(db: Session, contributor: User, sighting_id: str, data: bytes) 
     if s.status == SightingStatus.rejected or not within_retention(s):
         raise ServiceError(410, "gone", "sighting is no longer kept")
     try:
-        result = photos.attach(db, s, data)
+        result, faces_blurred = photos.attach(db, s, data)
     except photos.PhotoError as e:
         raise ServiceError(e.status, e.code, e.message)
-    return {"sighting_id": s.id, "result": result}
+    if faces_blurred:
+        # The device should have blurred these already: record it so old or modified devices show up.
+        audit.record(db, action="sighting.photo_faces_blurred", actor=contributor, target=s.plate,
+                     detail={"sighting_id": s.id, "faces": faces_blurred})
+    return {"sighting_id": s.id, "result": result, "faces_blurred_by_server": faces_blurred}
 
 
 def _sellable_photo_sighting(db: Session, buyer: User, p: Purchase) -> Sighting | None:
