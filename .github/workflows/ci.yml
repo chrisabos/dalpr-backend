@@ -1,0 +1,85 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:   # "Run workflow" button: tests, then deploy if run on main
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        db: [sqlite, postgres]
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: alpr
+          POSTGRES_PASSWORD: alpr
+          POSTGRES_DB: alpr_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U alpr -d alpr_test"
+          --health-interval 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"   # same as the Dockerfile
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Tests (${{ matrix.db }})
+        env:
+          TEST_POSTGRES_URL: ${{ matrix.db == 'postgres' && 'postgresql+psycopg://alpr:alpr@localhost:5432/alpr_test' || '' }}
+        run: python -m pytest -q
+
+  docker-build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t alpr-backend:ci .
+
+  deploy:
+    # Only after tests pass, only for main, never for pull requests.
+    needs: [test, docker-build]
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    environment: production
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    env:
+      DEPLOY_HOST: ${{ secrets.LINODE_HOST }}
+      DEPLOY_USER: ${{ secrets.LINODE_USER || 'root' }}
+      DEPLOY_PATH: ${{ vars.DEPLOY_PATH || '/root/alpr-backend' }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up SSH
+        env:
+          SSH_KEY: ${{ secrets.LINODE_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.LINODE_KNOWN_HOSTS }}
+        run: |
+          test -n "$DEPLOY_HOST" && test -n "$SSH_KEY" && test -n "$KNOWN_HOSTS" || {
+            echo "::error::Add the LINODE_HOST, LINODE_SSH_KEY and LINODE_KNOWN_HOSTS secrets (see README, Deploy)."; exit 1; }
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/id_deploy && chmod 600 ~/.ssh/id_deploy
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts   # pinned host key: no trust-on-first-use
+          printf 'Host linode\n  HostName %s\n  User %s\n  IdentityFile ~/.ssh/id_deploy\n  IdentitiesOnly yes\n  StrictHostKeyChecking yes\n' \
+            "$DEPLOY_HOST" "$DEPLOY_USER" > ~/.ssh/config
+      - name: Copy code to the Linode
+        # --delete removes files dropped from the repo, but excluded paths are never touched:
+        # the server's secrets (deploy/.env, deploy/business.env) stay as they are.
+        run: |
+          rsync -az --delete \
+            --exclude '.git/' --exclude '.github/' \
+            --exclude 'deploy/.env' --exclude 'deploy/business.env' \
+            --exclude '.venv/' --exclude '__pycache__/' --exclude '.pytest_cache/' --exclude '/photos/' --exclude '*.db' \
+            ./ "linode:$DEPLOY_PATH/"
+      - name: Rebuild and restart
+        run: ssh linode "bash '$DEPLOY_PATH/deploy/redeploy.sh'"

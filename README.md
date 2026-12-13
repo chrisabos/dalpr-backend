@@ -35,6 +35,28 @@ password and admin key, starts the stack, sets up a nightly `pg_dump` to `/var/b
 and prints the live URL. With no domain it uses the Linode's own name, `<ip-with-dashes>.ip.linodeusercontent.com`.
 Read the admin key with `cat deploy/.env`. Update later with `cd deploy && docker compose up -d --build`. The API won't start until `deploy/business.env` exists (see "How money flows").
 
+### Automatic deploys (GitHub Actions)
+
+`.github/workflows/ci.yml` runs the tests (SQLite and Postgres 16) and a Docker build on every pull request and
+push to `main`. When they pass on `main`, it copies the code to the Linode with `rsync` and runs
+`deploy/redeploy.sh`, which rebuilds the stack and waits for `/health`. The copy never touches `deploy/.env` or
+`deploy/business.env`: those stay on the server and are never in the repository. Run `setup.sh` once first.
+
+One-time setup:
+
+1. Make a deploy key on your computer: `ssh-keygen -t ed25519 -N '' -C github-deploy -f alpr_deploy`.
+2. Put `alpr_deploy.pub` on the Linode: append it to `/root/.ssh/authorized_keys`.
+3. Get the Linode's host key from a machine you trust: `ssh-keyscan -t ed25519 <linode-ip>`.
+4. In the repository, **Settings → Secrets and variables → Actions → New repository secret**, add:
+   - `LINODE_HOST`: the Linode's IP or hostname
+   - `LINODE_SSH_KEY`: the whole contents of the private key file `alpr_deploy`
+   - `LINODE_KNOWN_HOSTS`: the line `ssh-keyscan` printed
+   - optional `LINODE_USER` (default `root`); optional variable `DEPLOY_PATH` (default `/root/alpr-backend`)
+5. Optional: **Settings → Environments → production** to require your approval before each deploy.
+
+Then delete the private key from your computer. Deploy by hand any time with **Actions → CI → Run workflow** on `main`,
+or on the server with `bash deploy/redeploy.sh`.
+
 In production (`APP_ENV=production`) the server refuses to start with a weak admin key or SQLite, applies
 `sql/postgres_hardening.sql` on startup (audit log and ledger become append-only), rejects agency webhook URLs that
 resolve to private addresses, and with `RUN_JOBS=1` runs the purge, alert-retry and tasking-expiry jobs itself.
