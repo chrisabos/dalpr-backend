@@ -116,9 +116,23 @@ def photo_dir(tmp_path, monkeypatch):
     return d
 
 
-def jpeg(tag: bytes = b"x", size: int = 2000) -> bytes:
-    """Bytes that pass the server's JPEG check (SOI ... EOI); content is irrelevant to it."""
-    return b"\xff\xd8\xff\xe0" + tag * (size // max(len(tag), 1)) + b"\xff\xd9"
+def jpeg(tag: bytes = b"x", size: int = 0) -> bytes:
+    """A real 320x192 JPEG whose colour depends on ``tag``. ``size`` > 0 gives junk of that length
+    that only passes the cheap SOI/EOI check (for the size-limit test)."""
+    if size:
+        return b"\xff\xd8\xff\xe0" + tag * (size // max(len(tag), 1)) + b"\xff\xd9"
+    import cv2
+    import numpy as np
+    img = np.zeros((192, 320, 3), np.uint8)
+    img[:] = [sum(tag) % 256, len(tag) * 40 % 256, 90]
+    cv2.rectangle(img, (110, 120), (210, 150), (255, 255, 255), -1)  # a "plate"
+    return cv2.imencode(".jpg", img)[1].tobytes()
+
+
+def served(data: bytes) -> bytes:
+    """What the server stores and serves for an uploaded photo: face-checked and re-encoded."""
+    from app.photos import clean
+    return clean(data)[0]
 
 
 def report(client, headers, plate="ABC123", lat=AUSTIN_TX[0], lon=AUSTIN_TX[1], minutes_ago=5, **kw):

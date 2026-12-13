@@ -13,6 +13,11 @@ Rules (the same ones the sighting data follows, plus "latest only"):
 * Buyers see a photo only through a completed purchase of that exact sighting, with the purchase's
   approved purpose still approved; police agencies only through their tasking's alert. Every view
   is in the audit log.
+* No faces: devices blur faces before a photo is saved, and the server checks again. Every
+  upload is decoded, run through the face detector (``faces.py``), any face found is blurred, and
+  the photo is re-encoded without metadata; only that result is stored. If the check can't run,
+  the upload is refused (503) and the device retries later. Photos larger than
+  ``PHOTO_MAX_PIXELS`` are refused before decoding.
 * Files are stored on local disk under ``PHOTO_DIR`` (a Docker volume in production), named by
   the sighting id only. The DB holds ``Sighting.image_ref`` = that file name. Clients never
   choose a path.
@@ -59,6 +64,55 @@ def validate_jpeg(data: bytes) -> None:
         raise PhotoError(422, "not_jpeg", "photo must be a JPEG")
 
 
+def _jpeg_size(data: bytes) -> tuple[int, int] | None:
+    """(width, height) from the JPEG's frame header, without decoding the image."""
+    i, n = 2, len(data)
+    while i + 9 < n:
+        if data[i] != 0xFF:
+            return None
+        marker = data[i + 1]
+        if marker == 0xFF:  # fill byte
+            i += 1
+            continue
+        if marker in (0xD8, 0x01) or 0xD0 <= marker <= 0xD7:
+            i += 2
+            continue
+        seg = int.from_bytes(data[i + 2:i + 4], "big")
+        if marker in (0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7, 0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF):
+            return int.from_bytes(data[i + 7:i + 9], "big"), int.from_bytes(data[i + 5:i + 7], "big")
+        if marker == 0xDA or seg < 2:  # image data before any frame header
+            return None
+        i += 2 + seg
+    return None
+
+
+def clean(data: bytes) -> tuple[bytes, int]:
+    """Decode, blur any face, re-encode without metadata. Returns (jpeg, faces blurred)."""
+    import cv2
+    import numpy as np
+
+    from . import faces
+
+    size = _jpeg_size(data)
+    if size is None:
+        raise PhotoError(422, "not_jpeg", "photo must be a JPEG")
+    w, h = size
+    if w < 8 or h < 8 or w * h > settings.photo_max_pixels:
+        raise PhotoError(422, "bad_photo_size", f"photo must be at most {settings.photo_max_pixels} pixels")
+    img = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
+    if img is None:
+        raise PhotoError(422, "not_jpeg", "photo could not be decoded")
+    try:
+        img, n = faces.blur_faces(img)
+    except faces.FaceCheckUnavailable:
+        raise PhotoError(503, "face_check_unavailable", "photos can't be checked for faces right now; retry later")
+    ok, buf = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, settings.photo_jpeg_quality,
+                                         cv2.IMWRITE_JPEG_OPTIMIZE, 1])
+    if not ok:
+        raise PhotoError(422, "not_jpeg", "photo could not be re-encoded")
+    return buf.tobytes(), n
+
+
 def read(ref: str) -> bytes | None:
     try:
         return _path(ref).read_bytes()
@@ -75,20 +129,21 @@ def delete_file(ref: str | None) -> None:
         pass
 
 
-def attach(db: Session, s: Sighting, data: bytes) -> str:
+def attach(db: Session, s: Sighting, data: bytes) -> tuple[str, int]:
     """Store ``data`` as the photo of sighting ``s`` and enforce one photo per plate.
 
-    Returns "stored" or "already_stored". Raises PhotoError 409 if a newer sighting of the plate
+    Returns ("stored" or "already_stored", faces the server blurred). Raises PhotoError 409 if a newer sighting of the plate
     already has a photo.
     """
     validate_jpeg(data)
     if s.image_ref:
-        return "already_stored"
+        return "already_stored", 0
     newer = db.execute(select(Sighting.id).where(
         Sighting.plate == s.plate, Sighting.id != s.id, Sighting.image_ref.is_not(None),
         Sighting.observed_at > s.observed_at).limit(1)).scalar_one_or_none()
     if newer:
         raise PhotoError(409, "newer_photo_exists", "a newer photo of this plate is already stored")
+    data, faces_blurred = clean(data)  # only a face-checked, re-encoded photo is ever written
     # Write to a temp name then rename, so a half-written file is never served.
     final = _path(s.id)
     tmp = final.with_suffix(".tmp")
@@ -104,7 +159,7 @@ def attach(db: Session, s: Sighting, data: bytes) -> str:
         delete_file(o.image_ref)
         o.image_ref = None
     db.flush()
-    return "stored"
+    return "stored", faces_blurred
 
 
 def sweep_orphans(db: Session) -> int:

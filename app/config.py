@@ -68,6 +68,8 @@ class Settings:
     # --- Plate photos (app/photos.py) ---
     photo_dir: str = field(default_factory=lambda: os.environ.get("PHOTO_DIR", "./photos"))
     photo_max_bytes: int = field(default_factory=lambda: _env_int("PHOTO_MAX_BYTES", 300_000))
+    photo_max_pixels: int = field(default_factory=lambda: _env_int("PHOTO_MAX_PIXELS", 1280 * 1280))
+    photo_jpeg_quality: int = field(default_factory=lambda: _env_int("PHOTO_JPEG_QUALITY", 80))
 
     # --- Police taskings (hotlist) ---
     law_enforcement_org_types: tuple = ("law_enforcement_agency", "police_department", "sheriff_office", "state_police")
@@ -105,6 +107,9 @@ class Settings:
         missing = [n for n in BUSINESS_ENV if n not in os.environ]
         if missing:
             problems.append("business settings must be set explicitly (deploy/business.env): " + ", ".join(missing))
+        from . import faces
+        if not faces.available():
+            problems.append("the photo face detector can't load (opencv-python-headless and app/data/face_detection_yunet_2023mar.onnx)")
         if problems:
             raise RuntimeError("unsafe production config: " + "; ".join(problems))
 
