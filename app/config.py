@@ -1,0 +1,116 @@
+"""Runtime configuration. Everything money- or policy-related is configurable."""
+from __future__ import annotations
+
+import json
+import os
+from dataclasses import dataclass, field
+
+
+def _env_int(name: str, default: int) -> int:
+    return int(os.environ.get(name, default))
+
+
+BUSINESS_ENV = ("PRICE_CENTS", "PLATFORM_MIN_FEE_CENTS", "PLATFORM_TAKE_RATE_BPS", "EARNINGS_HOLD_DAYS",
+                "MIN_PAYOUT_CENTS", "MAX_SPEED_KMH", "MAX_REPORTS_PER_HOUR", "MAX_PURCHASES_PER_DAY",
+                "TASKING_BONUS_CENTS")
+
+
+def _database_url() -> str:
+    url = os.environ.get("DATABASE_URL", "sqlite:///./alpr.db")
+    # Hosts (Render, Fly, Heroku-style) hand out postgres:// URLs; SQLAlchemy needs the driver named.
+    for prefix in ("postgres://", "postgresql://"):
+        if url.startswith(prefix):
+            return "postgresql+psycopg://" + url[len(prefix):]
+    return url
+
+
+@dataclass
+class Settings:
+    # "production" turns on startup safety checks (real admin key, no SQLite, https-only webhooks).
+    app_env: str = field(default_factory=lambda: os.environ.get("APP_ENV", "development"))
+    database_url: str = field(default_factory=_database_url)
+    admin_api_key: str = field(default_factory=lambda: os.environ.get("ADMIN_API_KEY", "dev-admin-key"))
+    # Run the purge / alert-retry / tasking-expiry jobs inside the web process (single-instance hosting).
+    run_jobs_in_process: bool = field(default_factory=lambda: os.environ.get("RUN_JOBS") == "1")
+
+    # Business settings (BUSINESS_ENV below): the defaults here are neutral EXAMPLE values for development
+    # and tests. Production values live in deploy/business.env on the server, never in this repository,
+    # and a production server refuses to start unless each one is set explicitly.
+    # Privacy and safety limits (retention, lookback, dedupe, geofence buffer, tasking limits) are not
+    # business settings: their defaults are the real ones, published here so anyone can check them.
+
+    # --- Pricing (all in cents) ---
+    # Flat price per lookup. A lookup delivers only the plate's single most recent sighting.
+    price_cents: int = field(default_factory=lambda: _env_int("PRICE_CENTS", 500))
+    # Platform keeps max(min fee, take rate * price). The remainder is the contributor pool.
+    platform_min_fee_cents: int = field(default_factory=lambda: _env_int("PLATFORM_MIN_FEE_CENTS", 100))
+    platform_take_rate_bps: int = field(default_factory=lambda: _env_int("PLATFORM_TAKE_RATE_BPS", 2000))  # 20% (example)
+    # Contributor earnings are held this long before they can be paid out (fraud / chargeback window).
+    earnings_hold_days: int = field(default_factory=lambda: _env_int("EARNINGS_HOLD_DAYS", 7))
+    min_payout_cents: int = field(default_factory=lambda: _env_int("MIN_PAYOUT_CENTS", 500))
+
+    # --- Sighting validation ---
+    max_sighting_age_days: int = field(default_factory=lambda: _env_int("MAX_SIGHTING_AGE_DAYS", 3))
+    dedupe_window_seconds: int = field(default_factory=lambda: _env_int("DEDUPE_WINDOW_SECONDS", 600))
+    dedupe_radius_m: float = field(default_factory=lambda: float(os.environ.get("DEDUPE_RADIUS_M", 200)))
+    max_plausible_speed_kmh: float = field(default_factory=lambda: float(os.environ.get("MAX_SPEED_KMH", 300)))
+    # Refuse sightings within this distance of any state whose rules forbid collection
+    # (covers GPS error and the approximate border data).
+    blocked_border_buffer_km: float = field(default_factory=lambda: float(os.environ.get("BLOCKED_BORDER_BUFFER_KM", 2)))
+    max_reports_per_contributor_per_hour: int = field(default_factory=lambda: _env_int("MAX_REPORTS_PER_HOUR", 1000))
+
+    # --- Purchases / privacy ---
+    # Only a sighting newer than this can be sold. Never longer than retention (see effective_lookback_days).
+    purchase_lookback_days: int = field(default_factory=lambda: _env_int("PURCHASE_LOOKBACK_DAYS", 21))
+    max_purchases_per_buyer_per_day: int = field(default_factory=lambda: _env_int("MAX_PURCHASES_PER_DAY", 20))
+    default_retention_days: int = field(default_factory=lambda: _env_int("DEFAULT_RETENTION_DAYS", 21))
+
+    # --- Plate photos (app/photos.py) ---
+    photo_dir: str = field(default_factory=lambda: os.environ.get("PHOTO_DIR", "./photos"))
+    photo_max_bytes: int = field(default_factory=lambda: _env_int("PHOTO_MAX_BYTES", 300_000))
+
+    # --- Police taskings (hotlist) ---
+    law_enforcement_org_types: tuple = ("law_enforcement_agency", "police_department", "sheriff_office", "state_police")
+    tasking_reasons: tuple = ("stolen_vehicle", "stolen_plate", "amber_alert", "silver_alert", "missing_person",
+                              "felony_warrant", "wanted_suspect")
+    tasking_sources: tuple = ("agency_entry", "ncic", "state_hotlist")
+    tasking_min_days: int = field(default_factory=lambda: _env_int("TASKING_MIN_DAYS", 7))
+    tasking_max_days: int = field(default_factory=lambda: _env_int("TASKING_MAX_DAYS", 30))
+    tasking_default_days: int = field(default_factory=lambda: _env_int("TASKING_DEFAULT_DAYS", 14))
+    max_active_taskings_per_agency: int = field(default_factory=lambda: _env_int("MAX_ACTIVE_TASKINGS", 500))
+    # At most one alert per tasking per cooldown, so a tasking is a "found it" signal, not a live tracking feed.
+    tasking_alert_cooldown_minutes: int = field(default_factory=lambda: _env_int("TASKING_ALERT_COOLDOWN_MIN", 15))
+    # Optional bonus to the contributor whose sighting triggered an alert (0 = off). Paid by the platform.
+    tasking_bonus_cents: int = field(default_factory=lambda: _env_int("TASKING_BONUS_CENTS", 0))
+    alert_max_attempts: int = field(default_factory=lambda: _env_int("ALERT_MAX_ATTEMPTS", 5))
+    allow_insecure_webhooks: bool = field(default_factory=lambda: os.environ.get("ALLOW_INSECURE_WEBHOOKS") == "1")
+
+    # Per-jurisdiction overrides, JSON. See app/jurisdiction.py for the schema.
+    jurisdiction_rules: dict = field(
+        default_factory=lambda: json.loads(os.environ.get("JURISDICTION_RULES_JSON", "{}"))
+        or json.load(open(os.environ.get("JURISDICTION_RULES_FILE", os.path.join(os.path.dirname(__file__), "..", "jurisdiction_rules.example.json"))))
+    )
+
+    def check_production(self) -> None:
+        """Refuse to start a production server with unsafe settings."""
+        if self.app_env != "production":
+            return
+        problems = []
+        if self.admin_api_key in ("", "dev-admin-key", "change-me") or len(self.admin_api_key) < 32:
+            problems.append("ADMIN_API_KEY must be set to a random value of at least 32 characters")
+        if self.database_url.startswith("sqlite"):
+            problems.append("DATABASE_URL must point at Postgres")
+        if self.allow_insecure_webhooks:
+            problems.append("ALLOW_INSECURE_WEBHOOKS must be off")
+        missing = [n for n in BUSINESS_ENV if n not in os.environ]
+        if missing:
+            problems.append("business settings must be set explicitly (deploy/business.env): " + ", ".join(missing))
+        if problems:
+            raise RuntimeError("unsafe production config: " + "; ".join(problems))
+
+    @property
+    def effective_lookback_days(self) -> int:
+        return min(self.purchase_lookback_days, self.default_retention_days)
+
+
+settings = Settings()

@@ -1,0 +1,14 @@
+{
+  "_comment": "Default rules loaded at startup (override with JURISDICTION_RULES_FILE or JURISDICTION_RULES_JSON). Keys are US state codes worked out server-side from GPS. NOT legal advice: counsel must confirm every entry before launch.",
+  "default": {
+    "allow_collection": true,
+    "allow_sale": true,
+    "retention_days": 21,
+    "_tasking_comment": "Optional per-state police tasking keys: tasking_allowed (bool), tasking_reasons (list), tasking_sources (list), tasking_max_days (int)",
+    "allowed_purposes": ["vehicle_repossession", "insurance_claim", "stolen_vehicle_recovery", "law_enforcement", "legal_process_service", "fleet_recovery"]
+  },
+  "ME": {"_comment": "State statute restricts ALPR use; no private collection", "allow_collection": false, "allow_sale": false, "retention_days": 0},
+  "NH": {"_comment": "State statute restricts ALPR use; no private collection", "allow_collection": false, "allow_sale": false, "retention_days": 0},
+  "AR": {"_comment": "State statute restricts private ALPR use; no private collection", "allow_collection": false, "allow_sale": false, "retention_days": 0},
+  "GA": {"_comment": "Blocked pending counsel review; no private collection", "allow_collection": false, "allow_sale": false, "retention_days": 0}
+}

@@ -1,0 +1,241 @@
+"""Database schema.
+
+Money is always integer cents. Ledger rows and audit rows are append-only:
+nothing in the application updates or deletes them.
+"""
+from __future__ import annotations
+
+import enum
+import uuid
+from datetime import datetime
+
+from sqlalchemy import (
+    JSON, BigInteger, Boolean, DateTime, Enum, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint,
+)
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from .db import Base, utcnow
+
+
+def new_id() -> str:
+    return uuid.uuid4().hex
+
+
+class Role(str, enum.Enum):
+    contributor = "contributor"
+    buyer = "buyer"
+    admin = "admin"
+
+
+class BuyerStatus(str, enum.Enum):
+    pending = "pending"
+    verified = "verified"
+    suspended = "suspended"
+    rejected = "rejected"
+
+
+class SightingStatus(str, enum.Enum):
+    accepted = "accepted"
+    flagged = "flagged"      # suspicious; not sellable, not paid, pending review
+    rejected = "rejected"    # reviewed and discarded
+
+
+class PurchaseStatus(str, enum.Enum):
+    completed = "completed"
+    refunded = "refunded"
+
+
+class PayoutStatus(str, enum.Enum):
+    pending = "pending"
+    paid = "paid"
+    failed = "failed"
+
+
+class User(Base):
+    __tablename__ = "users"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    email: Mapped[str] = mapped_column(String(320), unique=True)
+    role: Mapped[Role] = mapped_column(Enum(Role))
+    api_key_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+    # Contributor fields
+    payout_account_ref: Mapped[str | None] = mapped_column(String(128))  # e.g. Stripe Connect acct id
+    device_id: Mapped[str | None] = mapped_column(String(128))
+
+    buyer_profile: Mapped["BuyerProfile | None"] = relationship(back_populates="user", uselist=False)
+
+
+class BuyerProfile(Base):
+    """KYB record for a buyer. A buyer cannot purchase until an admin verifies them."""
+    __tablename__ = "buyer_profiles"
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), primary_key=True)
+    organization_name: Mapped[str] = mapped_column(String(256))
+    organization_type: Mapped[str] = mapped_column(String(64))       # e.g. repossession_agency, insurer, police_dept
+    license_number: Mapped[str | None] = mapped_column(String(128))  # state license / bond / agency ORI
+    jurisdiction: Mapped[str] = mapped_column(String(8))            # buyer's home state, e.g. "TX"
+    declared_purposes: Mapped[list] = mapped_column(JSON, default=list)
+    approved_purposes: Mapped[list] = mapped_column(JSON, default=list)
+    status: Mapped[BuyerStatus] = mapped_column(Enum(BuyerStatus), default=BuyerStatus.pending)
+    verified_by: Mapped[str | None] = mapped_column(String(32))
+    verified_at: Mapped[datetime | None] = mapped_column(DateTime)
+    notes: Mapped[str | None] = mapped_column(Text)
+
+    # Hotlist alert delivery (law-enforcement agencies only)
+    alert_webhook_url: Mapped[str | None] = mapped_column(String(512))
+    alert_webhook_secret: Mapped[str | None] = mapped_column(String(64))  # HMAC key for signing webhooks
+    alert_email: Mapped[str | None] = mapped_column(String(320))
+
+    user: Mapped[User] = relationship(back_populates="buyer_profile")
+
+
+class Sighting(Base):
+    __tablename__ = "sightings"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    contributor_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    plate: Mapped[str] = mapped_column(String(16), index=True)        # normalized
+    plate_region: Mapped[str | None] = mapped_column(String(8))       # issuing state if read
+    observed_at: Mapped[datetime] = mapped_column(DateTime, index=True)
+    lat: Mapped[float] = mapped_column(Float)
+    lon: Mapped[float] = mapped_column(Float)
+    jurisdiction: Mapped[str] = mapped_column(String(8), index=True)  # where it was captured
+    confidence: Mapped[float | None] = mapped_column(Float)
+    image_ref: Mapped[str | None] = mapped_column(String(512))       # object-store key; image not stored in DB
+    status: Mapped[SightingStatus] = mapped_column(Enum(SightingStatus), default=SightingStatus.accepted)
+    flag_reason: Mapped[str | None] = mapped_column(String(256))
+    client_report_id: Mapped[str | None] = mapped_column(String(64))  # idempotency from the device
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+    __table_args__ = (
+        UniqueConstraint("contributor_id", "client_report_id", name="uq_contributor_client_report"),
+        Index("ix_sighting_plate_time", "plate", "observed_at"),
+    )
+
+
+class SuppressedPlate(Base):
+    """Plates that are never sold: e.g. protected persons, opt-outs, court orders."""
+    __tablename__ = "suppressed_plates"
+    plate: Mapped[str] = mapped_column(String(16), primary_key=True)
+    reason: Mapped[str] = mapped_column(String(256))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class Purchase(Base):
+    __tablename__ = "purchases"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    buyer_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    plate: Mapped[str] = mapped_column(String(16), index=True)
+    purpose: Mapped[str] = mapped_column(String(64))
+    case_reference: Mapped[str] = mapped_column(String(128))
+    price_cents: Mapped[int] = mapped_column(BigInteger)
+    platform_fee_cents: Mapped[int] = mapped_column(BigInteger)
+    contributor_pool_cents: Mapped[int] = mapped_column(BigInteger)
+    payment_ref: Mapped[str | None] = mapped_column(String(128))
+    idempotency_key: Mapped[str] = mapped_column(String(64))
+    status: Mapped[PurchaseStatus] = mapped_column(Enum(PurchaseStatus), default=PurchaseStatus.completed)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+    items: Mapped[list["PurchaseItem"]] = relationship(back_populates="purchase")
+
+    __table_args__ = (UniqueConstraint("buyer_id", "idempotency_key", name="uq_buyer_idempotency"),)
+
+
+class PurchaseItem(Base):
+    """Which sightings were delivered in a purchase. sighting_id becomes NULL-safe after purge."""
+    __tablename__ = "purchase_items"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    purchase_id: Mapped[str] = mapped_column(ForeignKey("purchases.id"), index=True)
+    sighting_id: Mapped[str] = mapped_column(String(32), index=True)
+    contributor_id: Mapped[str] = mapped_column(String(32), index=True)
+
+    purchase: Mapped[Purchase] = relationship(back_populates="items")
+
+
+class LedgerEntry(Base):
+    """Double-entry ledger. Every transaction's entries sum to zero.
+
+    Accounts: "buyer:<id>", "platform:revenue", "contributor:<id>", "contributor_payable:<id>"
+    (balance held), "cash:processor" (money at the payment provider).
+    """
+    __tablename__ = "ledger_entries"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    txn_id: Mapped[str] = mapped_column(String(32), index=True)
+    account: Mapped[str] = mapped_column(String(80), index=True)
+    amount_cents: Mapped[int] = mapped_column(BigInteger)  # positive = credit to account
+    kind: Mapped[str] = mapped_column(String(32))          # purchase, earning, payout, refund
+    purchase_id: Mapped[str | None] = mapped_column(String(32), index=True)
+    payout_id: Mapped[str | None] = mapped_column(String(32), index=True)
+    available_at: Mapped[datetime | None] = mapped_column(DateTime)  # for contributor earnings (hold period)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class Payout(Base):
+    __tablename__ = "payouts"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    contributor_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    amount_cents: Mapped[int] = mapped_column(BigInteger)
+    status: Mapped[PayoutStatus] = mapped_column(Enum(PayoutStatus), default=PayoutStatus.pending)
+    provider_ref: Mapped[str | None] = mapped_column(String(128))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class AuditLog(Base):
+    """Append-only, hash-chained. Altering or deleting any row breaks verification."""
+    __tablename__ = "audit_log"
+    seq: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    actor_id: Mapped[str | None] = mapped_column(String(32), index=True)
+    actor_role: Mapped[str | None] = mapped_column(String(16))
+    action: Mapped[str] = mapped_column(String(64), index=True)
+    target: Mapped[str | None] = mapped_column(String(128), index=True)
+    detail: Mapped[dict] = mapped_column(JSON, default=dict)
+    prev_hash: Mapped[str] = mapped_column(String(64))
+    hash: Mapped[str] = mapped_column(String(64))
+
+
+class TaskingStatus(str, enum.Enum):
+    active = "active"
+    cancelled = "cancelled"
+    expired = "expired"
+
+
+class AlertStatus(str, enum.Enum):
+    pending = "pending"
+    delivered = "delivered"
+    failed = "failed"        # gave up after max attempts
+    undeliverable = "undeliverable"  # sighting purged or tasking ended before delivery
+
+
+class Tasking(Base):
+    """A police hotlist entry: alert the agency when this plate is next sighted."""
+    __tablename__ = "taskings"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    agency_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    plate: Mapped[str] = mapped_column(String(16), index=True)
+    reason: Mapped[str] = mapped_column(String(32))
+    source: Mapped[str] = mapped_column(String(32))
+    case_reference: Mapped[str] = mapped_column(String(128))
+    status: Mapped[TaskingStatus] = mapped_column(Enum(TaskingStatus), default=TaskingStatus.active)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    expires_at: Mapped[datetime] = mapped_column(DateTime, index=True)
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime)
+    last_alert_at: Mapped[datetime | None] = mapped_column(DateTime)
+    match_count: Mapped[int] = mapped_column(Integer, default=0)
+
+    __table_args__ = (Index("ix_tasking_plate_status", "plate", "status"),)
+
+
+class TaskingAlert(Base):
+    """One alert sent to an agency. Holds no location: the location is read from the
+    sighting at delivery/view time, so it disappears when the sighting is purged."""
+    __tablename__ = "tasking_alerts"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    tasking_id: Mapped[str] = mapped_column(ForeignKey("taskings.id"), index=True)
+    sighting_id: Mapped[str] = mapped_column(String(32), index=True)
+    contributor_id: Mapped[str] = mapped_column(String(32))
+    status: Mapped[AlertStatus] = mapped_column(Enum(AlertStatus), default=AlertStatus.pending, index=True)
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    last_error: Mapped[str | None] = mapped_column(String(256))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    delivered_at: Mapped[datetime | None] = mapped_column(DateTime)

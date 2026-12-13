@@ -1,0 +1,60 @@
+# Production stack for one VPS: Postgres + API + Caddy (automatic HTTPS).
+# Run from deploy/:  docker compose up -d --build
+services:
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: alpr
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set in .env}
+      POSTGRES_DB: alpr
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U alpr -d alpr"]
+      interval: 5s
+      retries: 20
+    # No ports published: only the api container can reach it.
+
+  api:
+    build: ..
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    # Prices, fees, payout rules and anti-abuse limits: kept on the server only (see business.env.example).
+    env_file:
+      - path: business.env
+        required: true
+    environment:
+      APP_ENV: production
+      DATABASE_URL: postgresql+psycopg://alpr:${POSTGRES_PASSWORD}@db:5432/alpr
+      ADMIN_API_KEY: ${ADMIN_API_KEY:?set in .env}
+      RUN_JOBS: "1"
+      PHOTO_DIR: /data/photos
+    volumes:
+      # Plate photos (one per plate, deleted with their sighting by the retention purge).
+      # Not in the nightly pg_dump backup on purpose: a photo should never outlive retention.
+      - photos:/data/photos
+    # Not published either: Caddy proxies to it.
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on: [api]
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      DOMAIN: ${DOMAIN:?set in .env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  photos:
+  pgdata:
+  caddy_data:
+  caddy_config:

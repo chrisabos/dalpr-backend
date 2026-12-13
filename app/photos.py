@@ -1,0 +1,121 @@
+"""Plate photos: one small JPEG per plate, so a buyer can check a read with their own eyes.
+
+Rules (the same ones the sighting data follows, plus "latest only"):
+
+* A photo is attached to a sighting and never outlives it. When the retention purge deletes a
+  sighting, its photo file is deleted with it; ``sweep_orphans`` removes any file whose sighting
+  is gone (e.g. after a crash between the DB delete and the unlink).
+* Only the newest photo of a plate is kept. Storing a photo deletes the photos of that plate's
+  older sightings; a photo for an older sighting than one that already has a photo is refused.
+* Only the contributor who reported a sighting can attach its photo, and only while the sighting
+  is sellable-in-principle (accepted or flagged, inside its jurisdiction's retention). Sightings
+  from blocked states (e.g. GA) are rejected at ingestion, so they never get a photo.
+* Buyers see a photo only through a completed purchase of that exact sighting, with the purchase's
+  approved purpose still approved; police agencies only through their tasking's alert. Every view
+  is in the audit log.
+* Files are stored on local disk under ``PHOTO_DIR`` (a Docker volume in production), named by
+  the sighting id only. The DB holds ``Sighting.image_ref`` = that file name. Clients never
+  choose a path.
+"""
+from __future__ import annotations
+
+import os
+import re
+import time
+from pathlib import Path
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from .config import settings
+from .models import Sighting
+
+_ID = re.compile(r"^[0-9a-f]{32}$")
+
+
+class PhotoError(Exception):
+    def __init__(self, status: int, code: str, message: str):
+        super().__init__(message)
+        self.status, self.code, self.message = status, code, message
+
+
+def photo_dir() -> Path:
+    d = Path(settings.photo_dir)
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def _path(ref: str) -> Path:
+    name = ref[:-4] if ref.endswith(".jpg") else ref
+    if not _ID.match(name):  # never let a stored value become a path outside the photo dir
+        raise ValueError(f"bad photo ref {ref!r}")
+    return photo_dir() / f"{name}.jpg"
+
+
+def validate_jpeg(data: bytes) -> None:
+    if len(data) > settings.photo_max_bytes:
+        raise PhotoError(413, "photo_too_large", f"photo larger than {settings.photo_max_bytes} bytes")
+    if len(data) < 128 or not data.startswith(b"\xff\xd8\xff") or b"\xff\xd9" not in data[-64:]:
+        raise PhotoError(422, "not_jpeg", "photo must be a JPEG")
+
+
+def read(ref: str) -> bytes | None:
+    try:
+        return _path(ref).read_bytes()
+    except (FileNotFoundError, ValueError):
+        return None
+
+
+def delete_file(ref: str | None) -> None:
+    if not ref:
+        return
+    try:
+        _path(ref).unlink(missing_ok=True)
+    except ValueError:
+        pass
+
+
+def attach(db: Session, s: Sighting, data: bytes) -> str:
+    """Store ``data`` as the photo of sighting ``s`` and enforce one photo per plate.
+
+    Returns "stored" or "already_stored". Raises PhotoError 409 if a newer sighting of the plate
+    already has a photo.
+    """
+    validate_jpeg(data)
+    if s.image_ref:
+        return "already_stored"
+    newer = db.execute(select(Sighting.id).where(
+        Sighting.plate == s.plate, Sighting.id != s.id, Sighting.image_ref.is_not(None),
+        Sighting.observed_at > s.observed_at).limit(1)).scalar_one_or_none()
+    if newer:
+        raise PhotoError(409, "newer_photo_exists", "a newer photo of this plate is already stored")
+    # Write to a temp name then rename, so a half-written file is never served.
+    final = _path(s.id)
+    tmp = final.with_suffix(".tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "wb") as f:
+        f.write(data)
+    os.replace(tmp, final)
+    s.image_ref = final.name
+    # One photo per plate: drop the older ones.
+    older = db.execute(select(Sighting).where(
+        Sighting.plate == s.plate, Sighting.id != s.id, Sighting.image_ref.is_not(None))).scalars().all()
+    for o in older:
+        delete_file(o.image_ref)
+        o.image_ref = None
+    db.flush()
+    return "stored"
+
+
+def sweep_orphans(db: Session) -> int:
+    """Delete photo files whose sighting no longer exists or no longer points at them."""
+    d = photo_dir()
+    keep = {r for (r,) in db.execute(select(Sighting.image_ref).where(Sighting.image_ref.is_not(None)))}
+    n = 0
+    for p in d.iterdir():
+        if p.suffix == ".tmp" and time.time() - p.stat().st_mtime < 3600:
+            continue  # an upload in progress
+        if p.name not in keep:
+            p.unlink(missing_ok=True)
+            n += 1
+    return n

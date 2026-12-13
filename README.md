@@ -1,0 +1,178 @@
+# Crowdsourced ALPR backend (MVP)
+
+Contributors report plate sightings (plate, time, GPS). A verified buyer looks up a plate and gets only its
+single most recent sighting, never a history of where the car has been. Each sale pays the platform a fee, and
+the rest goes to the contributor who reported the sighting that was sold.
+
+Stack: Python 3.11+, FastAPI, SQLAlchemy 2. SQLite by default; set `DATABASE_URL` for Postgres.
+
+## Run it
+
+```bash
+python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+ADMIN_API_KEY=change-me .venv/bin/uvicorn app.main:app --reload
+# interactive API docs: http://localhost:8000/docs
+.venv/bin/python -m pytest -q          # 73 tests
+.venv/bin/python -m app.cli purge            # retention purge (daily)
+.venv/bin/python -m app.cli deliver-alerts   # retry pending police alerts (every minute)
+.venv/bin/python -m app.cli expire-taskings  # mark expired taskings (hourly)
+```
+
+## Deploy (Linode or any Ubuntu VPS)
+
+`deploy/` holds a Docker Compose stack: Postgres 16 (not exposed), the API, and Caddy for automatic HTTPS.
+
+```bash
+# on your computer
+scp alpr-backend.zip root@<linode-ip>:
+# on the Linode (Ubuntu 24.04)
+apt-get update && apt-get install -y unzip && unzip alpr-backend.zip && cd alpr-backend
+sudo bash deploy/setup.sh                 # or: sudo bash deploy/setup.sh api.yourdomain.com
+```
+
+`setup.sh` installs Docker, turns on the firewall (SSH, 80, 443), writes `deploy/.env` with a random Postgres
+password and admin key, starts the stack, sets up a nightly `pg_dump` to `/var/backups/alpr` (7 days kept),
+and prints the live URL. With no domain it uses the Linode's own name, `<ip-with-dashes>.ip.linodeusercontent.com`.
+Read the admin key with `cat deploy/.env`. Update later with `cd deploy && docker compose up -d --build`. The API won't start until `deploy/business.env` exists (see "How money flows").
+
+In production (`APP_ENV=production`) the server refuses to start with a weak admin key or SQLite, applies
+`sql/postgres_hardening.sql` on startup (audit log and ledger become append-only), rejects agency webhook URLs that
+resolve to private addresses, and with `RUN_JOBS=1` runs the purge, alert-retry and tasking-expiry jobs itself.
+
+Tests against Postgres: `TEST_POSTGRES_URL=postgresql+psycopg://user:pw@localhost/alpr_test pytest -q`.
+
+Auth is an `X-API-Key` header. Signup returns a key once; only its hash is stored. The admin key comes from `ADMIN_API_KEY`.
+
+## How money flows
+
+Flat price per lookup (`PRICE_CENTS`). Platform fee = `max(PLATFORM_MIN_FEE_CENTS, PLATFORM_TAKE_RATE_BPS
+of price)`. The rest goes to the contributor who reported the sighting that was sold. Earnings are held
+`EARNINGS_HOLD_DAYS` (chargeback/fraud window), then can be paid out once they reach `MIN_PAYOUT_CENTS`.
+
+These business settings, and the anti-abuse limits (`MAX_SPEED_KMH`, `MAX_REPORTS_PER_HOUR`,
+`MAX_PURCHASES_PER_DAY`), are deployment configuration: the defaults in `app/config.py` are neutral examples,
+the real values live in `deploy/business.env` on the server (copy `deploy/business.env.example`), and a
+production server refuses to start without them. Privacy limits are not configuration secrets: retention,
+purchase lookback, dedupe and the geofence buffer have their real defaults in the code.
+
+Example with an $8.00 price, $1.00 minimum fee and 25% take rate: platform $2.00, reporter $6.00. If the buyer looks the plate up again later and
+nobody has reported anything newer, the request is refused (409 `no_new_sighting`) instead of charging twice
+for the same sighting. (`pricing.split` still supports dividing a pool across several reporters, in case a
+shared pool is adopted later; it isn't used today.)
+
+Every sale is a double-entry ledger transaction that sums to zero (`buyer:…`, `platform:revenue`,
+`contributor:…`). Refunds post reversing entries; nothing is edited. `GET /v1/admin/finance` checks balance.
+
+Payments go through `app/payments.py` (`PaymentProvider`). A deterministic fake is wired in; production would
+use Stripe PaymentIntents for buyers and Stripe Connect Express + Transfers for contributor payouts.
+
+## API
+
+| Who | Endpoint | What |
+|---|---|---|
+| anyone | `POST /v1/contributors` | sign up as contributor |
+| anyone | `POST /v1/buyers` | apply as buyer (org, licence, state, declared purposes) → `pending` |
+| contributor | `POST /v1/sightings` | batch of up to 500 sightings; per-item `accepted/flagged/duplicate/rejected` |
+| contributor | `GET /v1/me/balance`, `/v1/me/earnings` | pending vs available earnings (never shows who bought) |
+| contributor | `PUT /v1/me/payout-account`, `POST /v1/me/payouts` | connect payout account, cash out |
+| buyer | `GET /v1/plates/{plate}/availability?purpose=` | yes/no + price only, no location (audited) |
+| buyer | `POST /v1/purchases` | plate, purpose, case_reference, idempotency_key → charge and deliver |
+| buyer | `GET /v1/purchases/{id}` | the one delivered sighting (audited), with `photo_url` when a photo is kept |
+| buyer | `GET /v1/purchases/{id}/photo` | the vehicle photo for that sighting, to check the read (audited) |
+| contributor | `PUT /v1/sightings/{id}/photo` | raw `image/jpeg` body ≤ 300 KB for one of your own sightings |
+| agency | `GET /v1/taskings/{id}/photo` | photo of the latest alerted sighting, to confirm before acting (audited) |
+| admin | `/v1/admin/buyers…` | list, verify (approve a subset of declared purposes), reject, suspend |
+| admin | `POST /v1/admin/suppressions` | never sell a plate (protective orders, opt-outs) |
+| admin | `/v1/admin/sightings/flagged`, `…/review`, `…/{id}/photo` | fraud review queue, with the photo |
+| admin | `POST /v1/admin/purchases/{id}/refund` | reversing ledger entries |
+| admin | `POST /v1/admin/retention/purge` | delete sightings past retention |
+| admin | `GET /v1/admin/audit`, `/v1/admin/audit/verify` | query log; verify hash chain |
+
+## Police taskings (hotlist)
+
+A police department can ask to be alerted the next time a plate is sighted.
+
+- **Who:** only verified buyers whose organisation type is a law-enforcement agency and who have the
+  `law_enforcement` purpose approved.
+- **Setup:** `PUT /v1/agency/alert-settings` with an https webhook URL and/or an alert email. The response
+  returns a webhook signing secret once. Each webhook is signed: `X-ALPR-Signature: sha256=HMAC(secret, body)`,
+  plus `X-ALPR-Alert-Id` for de-duplicating retries.
+- **Create:** `POST /v1/taskings` with plate, reason (`stolen_vehicle`, `stolen_plate`, `amber_alert`,
+  `silver_alert`, `missing_person`, `felony_warrant`, `wanted_suspect`), source (`agency_entry`, `ncic`,
+  `state_hotlist`), case number and duration (7 to 30 days, default 14). Taskings expire on their own.
+  `GET /v1/taskings`, `GET /v1/taskings/{id}`, `DELETE /v1/taskings/{id}` to list, view and cancel.
+- **Matching** happens on the server as sightings arrive. The contributor's response is identical whether or not
+  the plate was wanted. Sightings that are flagged for fraud, for suppressed plates, captured before the tasking
+  was created, or captured in a state whose rules don't allow it are not sent.
+- **Alerts** go out by webhook right away (retried by `deliver-alerts` up to 5 times) and by email (stub,
+  sent once). Each alert carries only the sighting that triggered it, and a tasking sends at most one alert per
+  15 minutes (`TASKING_ALERT_COOLDOWN_MIN`), so it works as a "found it" signal rather than a live tracking feed.
+  `GET /v1/taskings/{id}` shows only the latest matched sighting. Alerts don't store locations: once a sighting
+  is purged at 21 days, its location is gone from the tasking too.
+- **Optional bonus** for the contributor whose sighting triggered an alert: `TASKING_BONUS_CENTS` (off by
+  default), paid by the platform. It shows in the contributor's earnings as an ordinary "earning", so it
+  doesn't reveal that a plate was wanted.
+- **Per-state rules** in the rules file: `tasking_allowed`, `tasking_reasons`, `tasking_sources` and
+  `tasking_max_days`, checked against the agency's state when a tasking is created and against the sighting's
+  state when it matches. `@jurisdiction.register_tasking_check("TX")` adds custom code rules.
+- **Audit:** created, denied, viewed, cancelled, expired, matched, match skipped (with why), delivered, failed,
+  bonus paid.
+
+## Ingestion checks
+Plate normalised (`abc-123` → `ABC123`); time must be within the last 3 days and not in the future; valid
+coordinates; the state is worked out on the server from GPS (the device's own claim is ignored) using
+US Census state boundaries in `app/data/`; points outside US states are refused; collection is refused in states
+that forbid it (currently ME, NH, AR, GA) and within 2 km of their borders (`BLOCKED_BORDER_BUFFER_KM`); per-contributor hourly rate limit; idempotent on
+`client_report_id`; same contributor + same plate within 10 min / 200 m is a duplicate (so you can't farm
+payouts by re-reporting); and sightings implying travel faster than `MAX_SPEED_KMH` between a contributor's reports are flagged,
+held out of sales, and queued for review (catches GPS spoofing).
+
+## Safeguards built in
+- **Verified buyers only.** Buyers apply with organisation, licence and declared purposes. An admin approves
+  specific purposes. Every lookup needs an approved purpose and a case reference. Suspension is instant.
+- **Immutable audit log.** Every signup, availability check, purchase, denial, report view, refund, suppression,
+  verification and purge is logged with a SHA-256 hash chain. `audit/verify` detects edits or deletions.
+  `sql/postgres_hardening.sql` adds DB triggers that block UPDATE/DELETE on audit and ledger tables.
+- **No location trails.** A lookup returns only the plate's single most recent sighting, never past locations.
+  That sighting must be within the last 21 days and within its jurisdiction's retention period (checked at sale
+  time, not just by the purge job). The lookback can never exceed retention. Buyers have a daily purchase cap.
+- **Plate photos follow the data's rules.** One small JPEG per sighting, uploaded by the device after the
+  sighting is accepted (`app/photos.py`). **Only the newest photo of each plate is kept**: storing one deletes the
+  plate's older photos, and an older one can't replace a newer one. A buyer sees a photo only for a completed,
+  unrefunded purchase of that exact sighting, with the purpose still approved and the account still verified;
+  agencies only through their tasking. Every view is audited. Photos are deleted with their sighting by the
+  retention purge (plus a sweep for any orphaned file), are never in the DB backups, are served `no-store`,
+  and blocked-state sightings (e.g. GA) never get one because the sighting is refused. Clients can't choose
+  the stored file name. Files live in the `photos` Docker volume (`PHOTO_DIR`).
+- **Suppression list.** Suppressed plates return the same "no data" as unknown plates, so the buyer
+  can't tell; the audit log records the real reason.
+- **Retention.** Sightings are deleted after 21 days by default (`DEFAULT_RETENTION_DAYS`), or a stricter
+  per-jurisdiction period. Ledger and audit survive.
+- **Per-jurisdiction rules.** `jurisdiction_rules.example.json` controls collection, sale, retention, and allowed
+  purposes per state, and `@jurisdiction.register_check("TX")` adds custom code rules (e.g. require a warrant
+  number for law-enforcement requests). It blocks collection and sale in ME, NH, AR and GA by default. **Not legal advice: counsel must confirm every entry.**
+- **Contributor privacy from buyers and vice versa.** Buyers never see contributor IDs; contributors never see
+  buyers or purposes.
+
+## Not done yet (next steps)
+1. Real Stripe integration and buyer KYB (e.g. Stripe Identity / Middesk) instead of manual approval only.
+2. Real email sending for alerts, and
+   per-agency billing for taskings if you want to charge for them.
+3. Photos are on local disk (one volume on the Linode). At scale, move them to object storage with
+   short-lived signed URLs, and add face/other-plate blurring if counsel wants it.
+4. Alembic migrations (today tables are created on startup, so a schema change needs a manual migration), a
+   separate Postgres role for the app so even the app can't drop the append-only triggers, and an advisory lock for audit appends under load.
+5. The contributor mobile app.
+6. Counsel review of the rules file, terms of service, and the buyer agreement.
+
+## License
+
+Copyright (C) 2026 the dalpr-backend contributors.
+
+This program is free software: you can redistribute it and/or modify it under the terms of the GNU Affero
+General Public License as published by the Free Software Foundation, version 3 or (at your option) any later
+version. If you run a modified version as a network service, you must offer its source to its users.
+It is distributed WITHOUT ANY WARRANTY. See [LICENSE](LICENSE) for details.
+
+Production business settings (prices, fees, payout rules, anti-abuse limits) are deployment configuration
+and are not part of this repository; see "How money flows".
