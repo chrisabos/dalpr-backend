@@ -62,6 +62,19 @@ def set_alert_settings(db: Session, agency: User, webhook_url: str | None, alert
     return {"webhook_url": webhook_url, "alert_email": alert_email, "webhook_secret": new_secret}
 
 
+def agency_profile(agency: User) -> dict:
+    """What the portal needs to draw itself: the agency's own record, its alert settings
+    (never the webhook secret) and the tasking options this server accepts."""
+    bp = require_agency(agency)
+    return {"organization_name": bp.organization_name, "jurisdiction": bp.jurisdiction,
+            "approved_purposes": bp.approved_purposes or [],
+            "alert_settings": {"webhook_url": bp.alert_webhook_url, "alert_email": bp.alert_email,
+                               "webhook_secret_set": bool(bp.alert_webhook_secret)},
+            "tasking_options": {"reasons": list(settings.tasking_reasons), "sources": list(settings.tasking_sources),
+                                "min_days": settings.tasking_min_days, "max_days": settings.tasking_max_days,
+                                "default_days": settings.tasking_default_days}}
+
+
 def _expire_if_due(t: Tasking, now) -> None:
     if t.status == TaskingStatus.active and t.expires_at <= now:
         t.status, t.ended_at = TaskingStatus.expired, t.expires_at

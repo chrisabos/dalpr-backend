@@ -99,9 +99,11 @@ use Stripe PaymentIntents for buyers and Stripe Connect Express + Transfers for 
 | contributor | `PUT /v1/me/payout-account`, `POST /v1/me/payouts` | connect payout account, cash out |
 | buyer | `GET /v1/plates/{plate}/availability?purpose=` | yes/no + price only, no location (audited) |
 | buyer | `POST /v1/purchases` | plate, purpose, case_reference, idempotency_key → charge and deliver |
+| buyer | `GET /v1/purchases` | your own purchase history, no locations |
 | buyer | `GET /v1/purchases/{id}` | the one delivered sighting (audited), with `photo_url` when a photo is kept |
 | buyer | `GET /v1/purchases/{id}/photo` | the vehicle photo for that sighting, to check the read (audited) |
 | contributor | `PUT /v1/sightings/{id}/photo` | raw `image/jpeg` body ≤ 300 KB for one of your own sightings |
+| agency | `GET /v1/agency/me` | agency name, state, alert settings (never the secret), tasking options |
 | agency | `GET /v1/taskings/{id}/photo` | photo of the latest alerted sighting, to confirm before acting (audited) |
 | admin | `/v1/admin/buyers…` | list, verify (approve a subset of declared purposes), reject, suspend |
 | admin | `POST /v1/admin/suppressions` | never sell a plate (protective orders, opt-outs) |
@@ -139,6 +141,24 @@ A police department can ask to be alerted the next time a plate is sighted.
   state when it matches. `@jurisdiction.register_tasking_check("TX")` adds custom code rules.
 - **Audit:** created, denied, viewed, cancelled, expired, matched, match skipped (with why), delivered, failed,
   bonus paid.
+
+## Agency web portal
+
+Police agencies can use a browser instead of the API: **`https://<your-server>/portal/`**. It is served by the
+API itself (no separate deploy) and is plain HTML/CSS/JS in `app/portal/` with no build step.
+
+- **Sign in** with the agency's API key (the one returned by `POST /v1/buyers`). The key is kept in
+  `sessionStorage`, so it is gone when the tab closes; nothing is stored on the server beyond the usual audit log.
+  Only verified law-enforcement buyers get in.
+- **Hotlist:** add a plate (reason, source, case number, 7-30 days), list active or ended entries, open one to
+  see the latest alerted sighting with a map link and its photo, and remove it.
+- **Plate lookup:** free yes/no availability check, then buy the single latest sighting under a case number.
+- **Lookups history:** past purchases; open one to see the sighting and photo.
+- **Alert settings:** webhook URL and alert email; issue a new webhook secret (shown once).
+
+The portal only calls the same `/v1` endpoints as the API, so every check and audit record is the same. Its pages
+are sent with a strict Content-Security-Policy (own scripts only, no framing, no third-party requests), and
+photos are fetched with the API key and shown from memory, never cached by the browser.
 
 ## Ingestion checks
 Plate normalised (`abc-123` → `ABC123`); time must be within the last 3 days and not in the future; valid
@@ -190,7 +210,8 @@ held out of sales, and queued for review (catches GPS spoofing).
    short-lived signed URLs, and add face/other-plate blurring if counsel wants it.
 4. Alembic migrations (today tables are created on startup, so a schema change needs a manual migration), a
    separate Postgres role for the app so even the app can't drop the append-only triggers, and an advisory lock for audit appends under load.
-5. The contributor mobile app.
+5. The contributor mobile app. Agency portal sign-in is API-key only; per-officer accounts and SSO would
+   need user management on the agency side.
 6. Counsel review of the rules file, terms of service, and the buyer agreement.
 
 ## License

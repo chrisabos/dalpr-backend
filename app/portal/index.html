@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Agency portal</title>
+<link rel="stylesheet" href="portal.css">
+<script src="portal.js" defer></script>
+</head>
+<body>
+<header class="top">
+  <div class="brand">Agency portal</div>
+  <div id="who" class="who" hidden>
+    <span id="who-name"></span> <span id="who-state" class="tag"></span>
+    <button id="signout" class="link" type="button">Sign out</button>
+  </div>
+</header>
+
+<main>
+  <!-- Sign in -->
+  <section id="view-signin" class="card narrow" hidden>
+    <h1>Sign in</h1>
+    <p class="muted">Use your agency's API key. It stays in this browser tab only and is cleared when the tab closes.</p>
+    <form id="signin-form" autocomplete="off">
+      <label>API key <input id="signin-key" type="password" required spellcheck="false" autocomplete="off"></label>
+      <button type="submit">Sign in</button>
+      <p id="signin-error" class="error" role="alert"></p>
+    </form>
+  </section>
+
+  <!-- Signed in -->
+  <div id="app" hidden>
+    <nav class="tabs" role="tablist">
+      <button type="button" data-tab="taskings" class="active">Hotlist</button>
+      <button type="button" data-tab="lookup">Plate lookup</button>
+      <button type="button" data-tab="purchases">Lookups history</button>
+      <button type="button" data-tab="settings">Alert settings</button>
+    </nav>
+    <p id="notice" class="notice" role="status" hidden></p>
+
+    <!-- Hotlist / taskings -->
+    <section id="tab-taskings" class="tab">
+      <div class="card">
+        <h2>Add a plate to the hotlist</h2>
+        <p class="muted">You'll be alerted when a contributor next sees this plate. Entries expire on their own.</p>
+        <p id="no-destination" class="warn" hidden>Set a webhook or alert email under Alert settings before adding plates.</p>
+        <form id="tasking-form" class="grid">
+          <label>Plate <input name="plate" required maxlength="32" spellcheck="false" autocapitalize="characters"></label>
+          <label>Reason <select name="reason" required></select></label>
+          <label>Source <select name="source" required></select></label>
+          <label>Case number <input name="case_reference" required minlength="3" maxlength="128"></label>
+          <label>Days <input name="days" type="number" required></label>
+          <div class="actions"><button type="submit">Add to hotlist</button></div>
+        </form>
+      </div>
+      <div class="card">
+        <div class="row">
+          <h2>Hotlist</h2>
+          <label class="inline"><input id="show-ended" type="checkbox"> Show ended</label>
+          <button id="refresh-taskings" type="button" class="secondary">Refresh</button>
+        </div>
+        <table class="list">
+          <thead><tr><th>Plate</th><th>Reason</th><th>Case</th><th>Status</th><th>Expires</th><th>Matches</th><th>Last alert</th><th></th></tr></thead>
+          <tbody id="taskings-body"></tbody>
+        </table>
+        <p id="taskings-empty" class="muted" hidden>No hotlist entries.</p>
+      </div>
+      <div id="tasking-detail" class="card" hidden></div>
+    </section>
+
+    <!-- Plate lookup -->
+    <section id="tab-lookup" class="tab" hidden>
+      <div class="card">
+        <h2>Plate lookup</h2>
+        <p class="muted">Checking is free and tells you only whether a recent sighting exists. Buying returns the single latest sighting. Both are logged.</p>
+        <form id="lookup-form" class="grid">
+          <label>Plate <input name="plate" required maxlength="32" spellcheck="false" autocapitalize="characters"></label>
+          <label>Purpose <select name="purpose" required></select></label>
+          <div class="actions"><button type="submit">Check</button></div>
+        </form>
+        <div id="lookup-result" hidden></div>
+      </div>
+    </section>
+
+    <!-- Purchases -->
+    <section id="tab-purchases" class="tab" hidden>
+      <div class="card">
+        <div class="row"><h2>Lookups history</h2><button id="refresh-purchases" type="button" class="secondary">Refresh</button></div>
+        <table class="list">
+          <thead><tr><th>Date</th><th>Plate</th><th>Purpose</th><th>Case</th><th>Price</th><th>Status</th><th></th></tr></thead>
+          <tbody id="purchases-body"></tbody>
+        </table>
+        <p id="purchases-empty" class="muted" hidden>No lookups yet.</p>
+      </div>
+      <div id="purchase-detail" class="card" hidden></div>
+    </section>
+
+    <!-- Alert settings -->
+    <section id="tab-settings" class="tab" hidden>
+      <div class="card">
+        <h2>Alert settings</h2>
+        <p class="muted">Where hotlist alerts go. Webhooks must use https and are signed with a secret (HMAC-SHA256). Email is sent once per alert.</p>
+        <form id="settings-form" class="grid">
+          <label class="wide">Webhook URL <input name="webhook_url" type="url" maxlength="512" placeholder="https://dispatch.example.gov/alpr" spellcheck="false"></label>
+          <label class="wide">Alert email <input name="alert_email" type="email" maxlength="320"></label>
+          <label class="inline wide"><input name="rotate_secret" type="checkbox"> Issue a new webhook secret</label>
+          <div class="actions"><button type="submit">Save</button></div>
+        </form>
+        <p id="secret-status" class="muted"></p>
+        <div id="secret-box" class="secret" hidden>
+          <strong>New webhook secret, shown once.</strong> Copy it into your dispatch system now.
+          <code id="secret-value"></code>
+        </div>
+      </div>
+    </section>
+  </div>
+</main>
+<footer class="foot">
+  Every search, view and photo is recorded in an audit log. <a href="https://github.com/chrisabos/dalpr-backend" rel="noopener noreferrer" target="_blank">Source code</a> (AGPL-3.0).
+</footer>
+</body>
+</html>
