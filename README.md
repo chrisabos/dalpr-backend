@@ -38,7 +38,7 @@ Read the admin key with `cat deploy/.env`. Update later with `cd deploy && docke
 ### Automatic deploys (GitHub Actions)
 
 `.github/workflows/ci.yml` runs the tests (SQLite and Postgres 16) and a Docker build on every pull request and
-push to `main`. When they pass on `main`, it copies the code to the Linode with `rsync` and runs
+push to `main` or `staging`. When they pass on `main`, it copies the code to the Linode with `rsync` and runs
 `deploy/redeploy.sh`, which rebuilds the stack and waits for `/health`. The copy never touches `deploy/.env` or
 `deploy/business.env`: those stay on the server and are never in the repository. Run `setup.sh` once first.
 
@@ -56,6 +56,35 @@ One-time setup:
 
 Then delete the private key from your computer. Deploy by hand any time with **Actions → CI → Run workflow** on `main`,
 or on the server with `bash deploy/redeploy.sh`.
+
+### Staging (same Linode)
+
+A second copy of the backend runs next to production on the same server, for testing before release:
+
+| | Production | Staging |
+|---|---|---|
+| Branch | `main` | `staging` |
+| URL | `https://<domain>` | `https://<domain>:8443` |
+| Folder on the Linode | `/root/alpr-backend` | `/root/alpr-backend-staging` |
+| Compose project | `deploy` (docker-compose.yml) | `alpr-staging` (docker-compose.staging.yml) |
+| Database, photos, admin key | its own | its own (never shared) |
+
+Flow: open pull requests against `staging`. Each push to `staging` runs the tests and deploys to staging. When
+it looks good, open a pull request from `staging` to `main`; merging it deploys production as before.
+
+Staging has no Caddy of its own: production's Caddy serves port 8443 with the same certificate and proxies it to
+the staging API over the shared `alpr-edge` Docker network. Until staging runs, 8443 answers 502, and production
+is unaffected. Staging runs with `APP_ENV=production`, so it applies the same startup safety checks, and it has
+memory and CPU caps so a test can't starve production.
+
+The first deploy sets staging up by itself (`deploy/staging.sh`): it writes its own `deploy/.env` with a fresh
+admin key and Postgres password, and copies `business.env.example` to `business.env` as test prices. Read the
+staging admin key on the server with `cat /root/alpr-backend-staging/deploy/.env`. Point a test device or the
+drive simulator at staging with `python -m device register --backend https://<domain>:8443 ...`, and use test
+agency and buyer accounts there. If the Linode has a Cloud Firewall, allow TCP 8443 in it too.
+
+Redeploy staging by hand with `bash /root/alpr-backend-staging/deploy/staging.sh`, or **Actions → CI → Run
+workflow** on `staging`. Remove it with `cd /root/alpr-backend-staging/deploy && docker compose down -v`.
 
 In production (`APP_ENV=production`) the server refuses to start with a weak admin key or SQLite, applies
 `sql/postgres_hardening.sql` on startup (audit log and ledger become append-only), rejects agency webhook URLs that

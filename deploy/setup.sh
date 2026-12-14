@@ -11,7 +11,7 @@ fi
 
 # Firewall: SSH + web only. (Docker publishes 80/443 itself; Postgres is never published.)
 if command -v ufw >/dev/null; then
-  ufw allow OpenSSH >/dev/null; ufw allow 80/tcp >/dev/null; ufw allow 443 >/dev/null; ufw --force enable >/dev/null
+  ufw allow OpenSSH >/dev/null; ufw allow 80/tcp >/dev/null; ufw allow 443 >/dev/null; ufw allow 8443/tcp >/dev/null; ufw --force enable >/dev/null
 fi
 
 if [ ! -f .env ]; then
@@ -32,6 +32,7 @@ if [ ! -f business.env ]; then
   exit 1
 fi
 
+docker network inspect alpr-edge >/dev/null 2>&1 || docker network create alpr-edge >/dev/null
 docker compose up -d --build
 
 # Nightly database backup at 03:15, 7 days kept. Backups hold sightings too, so keeping them

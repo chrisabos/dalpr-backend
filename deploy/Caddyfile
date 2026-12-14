@@ -10,3 +10,18 @@
 	}
 	reverse_proxy api:8000
 }
+
+# Staging: the separate alpr-staging stack (docker-compose.staging.yml), same certificate, port 8443.
+# Until staging is running this answers 502; production on 443 is unaffected.
+{$DOMAIN}:8443 {
+	encode gzip
+	header {
+		X-Robots-Tag "noindex, nofollow"
+		X-Content-Type-Options nosniff
+		-Server
+	}
+	request_body {
+		max_size 5MB
+	}
+	reverse_proxy staging-api:8000
+}

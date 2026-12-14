@@ -1,0 +1,60 @@
+# Staging stack: a second copy of the API on the same Linode, with its own Postgres, photos and secrets.
+# It runs from its own folder (/root/alpr-backend-staging) under the Compose project "alpr-staging", so it
+# never shares a container, volume or database with production.
+#
+# It publishes no ports. Production's Caddy serves it at https://<DOMAIN>:8443 by reaching the api
+# container over the shared "alpr-edge" network (see Caddyfile), so it reuses production's HTTPS
+# certificate. Set up and redeployed by deploy/staging.sh (CI runs it on every push to the staging branch).
+name: alpr-staging
+
+services:
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: alpr
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set in .env}
+      POSTGRES_DB: alpr
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U alpr -d alpr"]
+      interval: 5s
+      retries: 20
+    # Caps keep a runaway test from starving production on the shared server.
+    mem_limit: 384m
+
+  api:
+    build: ..
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    # Test prices and limits (staging.sh copies business.env.example the first time).
+    env_file:
+      - path: business.env
+        required: true
+    environment:
+      # Same safety checks as production, so staging catches a config that production would refuse.
+      APP_ENV: production
+      DATABASE_URL: postgresql+psycopg://alpr:${POSTGRES_PASSWORD}@db:5432/alpr
+      ADMIN_API_KEY: ${ADMIN_API_KEY:?set in .env}
+      RUN_JOBS: "1"
+      PHOTO_DIR: /data/photos
+    volumes:
+      - photos:/data/photos
+    networks:
+      default:
+      edge:
+        aliases: [staging-api]
+    mem_limit: 768m
+    cpus: 1.0
+
+networks:
+  edge:
+    external: true
+    name: alpr-edge
+
+volumes:
+  photos:
+  pgdata:
