@@ -297,6 +297,15 @@ def purchase_photo(db: Session, buyer: User, purchase_id: str) -> bytes:
     return data
 
 
+def list_purchases(db: Session, buyer: User, limit: int = 200) -> list[dict]:
+    """The buyer's own purchase history: no locations (open a purchase for those, which is audited)."""
+    require_verified_buyer(buyer)
+    rows = db.execute(select(Purchase).where(Purchase.buyer_id == buyer.id)
+                      .order_by(Purchase.created_at.desc()).limit(min(max(limit, 1), 1000))).scalars()
+    return [{"purchase_id": p.id, "plate": p.plate, "purpose": p.purpose, "case_reference": p.case_reference,
+             "price_cents": p.price_cents, "status": p.status.value, "created_at": p.created_at} for p in rows]
+
+
 def purchase_report(db: Session, buyer: User, purchase_id: str) -> dict:
     p = db.get(Purchase, purchase_id)
     if p is None or p.buyer_id != buyer.id:

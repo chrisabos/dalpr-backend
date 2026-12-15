@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import JSONResponse, RedirectResponse, Response
+from fastapi.staticfiles import StaticFiles
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -43,6 +45,35 @@ admin = require_role(Role.admin)
 @app.exception_handler(services.ServiceError)
 def _service_error(_: Request, e: services.ServiceError):
     return JSONResponse(status_code=e.status, content={"error": e.code, "message": e.message})
+
+
+# ---------------------------------------------------------------- police portal (static pages)
+
+_PORTAL_DIR = Path(__file__).parent / "portal"
+# The portal holds an API key in the browser, so it runs only its own script: no inline code,
+# no third-party assets, and no framing (clickjacking).
+_PORTAL_HEADERS = {
+    "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; "
+                               "connect-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'",
+    "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff",
+    "Cache-Control": "no-cache",
+}
+
+
+@app.middleware("http")
+async def _portal_headers(request: Request, call_next):
+    response = await call_next(request)
+    if request.url.path == "/portal" or request.url.path.startswith("/portal/"):
+        response.headers.update(_PORTAL_HEADERS)
+    return response
+
+
+@app.get("/portal", include_in_schema=False)
+def portal_root():
+    return RedirectResponse("/portal/", status_code=308)
+
+
+app.mount("/portal", StaticFiles(directory=_PORTAL_DIR, html=True), name="portal")
 
 
 @app.get("/health")
@@ -167,6 +198,11 @@ def create_purchase(body: PurchaseIn, user=Depends(buyer), db: Session = Depends
     return PurchaseOut(purchase_id=p.id, plate=p.plate, price_cents=p.price_cents, status=p.status.value)
 
 
+@app.get("/v1/purchases")
+def list_purchases(limit: int = 200, user=Depends(buyer), db: Session = Depends(get_db)):
+    return services.list_purchases(db, user, limit)
+
+
 @app.get("/v1/purchases/{purchase_id}/photo")
 def get_purchase_photo(purchase_id: str, user=Depends(buyer), db: Session = Depends(get_db)):
     data = services.purchase_photo(db, user, purchase_id)
@@ -180,6 +216,11 @@ def get_purchase(purchase_id: str, user=Depends(buyer), db: Session = Depends(ge
 
 
 # ---------------------------------------------------------------- police taskings (agencies)
+
+@app.get("/v1/agency/me")
+def agency_me(user=Depends(buyer)):
+    return taskings.agency_profile(user)
+
 
 @app.put("/v1/agency/alert-settings")
 def alert_settings(body: AlertSettingsIn, user=Depends(buyer), db: Session = Depends(get_db)):
