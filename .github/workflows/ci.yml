@@ -3,8 +3,8 @@ name: CI
 on:
   pull_request:
   push:
-    branches: [main]
-  workflow_dispatch:   # "Run workflow" button: tests, then deploy if run on main
+    branches: [main, staging]
+  workflow_dispatch:   # "Run workflow" button: tests, then deploy if run on main or staging
 
 permissions:
   contents: read
@@ -46,18 +46,22 @@ jobs:
       - run: docker build -t alpr-backend:ci .
 
   deploy:
-    # Only after tests pass, only for main, never for pull requests.
+    # Only after tests pass, never for pull requests.
+    #   main    -> production, /root/alpr-backend, https://<domain>
+    #   staging -> staging,    /root/alpr-backend-staging, https://<domain>:8443
     needs: [test, docker-build]
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    if: (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/staging') && github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
-    environment: production
+    environment: ${{ github.ref == 'refs/heads/main' && 'production' || 'staging' }}
     concurrency:
-      group: deploy-production
+      # One deploy at a time on the shared server, production and staging alike.
+      group: deploy-linode
       cancel-in-progress: false
     env:
       DEPLOY_HOST: ${{ secrets.LINODE_HOST }}
       DEPLOY_USER: ${{ secrets.LINODE_USER || 'root' }}
-      DEPLOY_PATH: ${{ vars.DEPLOY_PATH || '/root/alpr-backend' }}
+      DEPLOY_PATH: ${{ github.ref == 'refs/heads/main' && (vars.DEPLOY_PATH || '/root/alpr-backend') || (vars.STAGING_DEPLOY_PATH || '/root/alpr-backend-staging') }}
+      DEPLOY_SCRIPT: ${{ github.ref == 'refs/heads/main' && 'redeploy.sh' || 'staging.sh' }}
     steps:
       - uses: actions/checkout@v4
       - name: Set up SSH
@@ -76,10 +80,11 @@ jobs:
         # --delete removes files dropped from the repo, but excluded paths are never touched:
         # the server's secrets (deploy/.env, deploy/business.env) stay as they are.
         run: |
+          ssh linode "mkdir -p '$DEPLOY_PATH'"
           rsync -az --delete \
             --exclude '.git/' --exclude '.github/' \
             --exclude 'deploy/.env' --exclude 'deploy/business.env' \
             --exclude '.venv/' --exclude '__pycache__/' --exclude '.pytest_cache/' --exclude '/photos/' --exclude '*.db' \
             ./ "linode:$DEPLOY_PATH/"
       - name: Rebuild and restart
-        run: ssh linode "bash '$DEPLOY_PATH/deploy/redeploy.sh'"
+        run: ssh linode "bash '$DEPLOY_PATH/deploy/$DEPLOY_SCRIPT'"

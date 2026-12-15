@@ -46,12 +46,21 @@ services:
       - "80:80"
       - "443:443"
       - "443:443/udp"
+      - "8443:8443"   # staging (docker-compose.staging.yml), same certificate
     environment:
       DOMAIN: ${DOMAIN:?set in .env}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
       - caddy_config:/config
+    networks: [default, edge]
+
+networks:
+  # Shared with the staging stack so Caddy can proxy https://<DOMAIN>:8443 to it.
+  # Created by setup.sh / redeploy.sh.
+  edge:
+    external: true
+    name: alpr-edge
 
 volumes:
   photos:
