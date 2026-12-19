@@ -1,77 +1,15 @@
-// Agency portal: a thin client over the /v1 agency and buyer endpoints.
+// Agency portal: hotlist, lookups, usage, people and audit export for a police agency.
 // No framework and no build step. All server text is put on the page with textContent, never as HTML.
 "use strict";
 
 (() => {
-  const KEY_STORE = "alpr.portal.key"; // sessionStorage: gone when the tab closes
+  const P = window.Portal;
+  const { api, el, label, money, when, notify, fail, facts, fillSelect } = P;
   const $ = (id) => document.getElementById(id);
-  let profile = null;
+  let profile = null, isAdmin = false, showTab = null;
   const objectUrls = [];
 
-  // ------------------------------------------------------------------ API
-
-  class ApiError extends Error {
-    constructor(status, code, message) { super(message); this.status = status; this.code = code; }
-  }
-
-  async function api(method, path, body) {
-    const key = sessionStorage.getItem(KEY_STORE);
-    const headers = { "X-API-Key": key || "" };
-    if (body !== undefined) headers["Content-Type"] = "application/json";
-    const r = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body),
-                                  cache: "no-store", credentials: "omit" });
-    if (r.status === 401) { signOut("Your API key was not accepted. Sign in again."); throw new ApiError(401, "unauthorized", "signed out"); }
-    if (!r.ok) {
-      let code = "error", msg = `Request failed (${r.status})`;
-      try {
-        const j = await r.json();
-        if (j.message) { msg = j.message; code = j.error || code; }
-        else if (typeof j.detail === "string") msg = j.detail;
-        else if (Array.isArray(j.detail)) msg = j.detail.map((d) => `${(d.loc || []).slice(-1)[0]}: ${d.msg}`).join("; ");
-      } catch (_) { /* not JSON */ }
-      throw new ApiError(r.status, code, msg);
-    }
-    const type = r.headers.get("content-type") || "";
-    return type.startsWith("image/") ? r.blob() : r.json();
-  }
-
-  // ------------------------------------------------------------------ helpers
-
-  function el(tag, attrs = {}, ...children) {
-    const e = document.createElement(tag);
-    for (const [k, v] of Object.entries(attrs)) {
-      if (v === undefined || v === null || v === false) continue;
-      if (k === "class") e.className = v;
-      else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
-      else e.setAttribute(k, v === true ? "" : v);
-    }
-    for (const c of children.flat(Infinity)) if (c !== null && c !== undefined) e.append(c instanceof Node ? c : String(c));
-    return e;
-  }
-
-  const label = (s) => String(s || "").replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase());
-  const money = (cents) => (cents == null ? "" : `$${(cents / 100).toFixed(2)}`);
-  function when(iso) {
-    if (!iso) return "";
-    // The API sends naive UTC timestamps; mark them as UTC before showing local time.
-    const d = new Date(/[zZ]|[+-]\d\d:\d\d$/.test(iso) ? iso : iso + "Z");
-    return isNaN(d) ? iso : d.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
-  }
-
-  function notify(msg, bad = false) {
-    const n = $("notice");
-    n.textContent = msg;
-    n.className = bad ? "notice bad" : "notice";
-    n.hidden = !msg;
-    if (msg && !bad) setTimeout(() => { if (n.textContent === msg) n.hidden = true; }, 6000);
-  }
-  const fail = (e) => { if (e.status !== 401) notify(e.message, true); };
-
   function clearPhotos() { while (objectUrls.length) URL.revokeObjectURL(objectUrls.pop()); }
-
-  function facts(pairs) {
-    return el("dl", { class: "facts" }, pairs.filter(([, v]) => v !== undefined).map(([k, v]) => [el("dt", {}, k), el("dd", {}, v)]));
-  }
 
   function sightingBlock(s, photoPath) {
     if (!s) return el("p", { class: "muted" }, "No sighting to show (none yet, or it has been purged).");
@@ -102,40 +40,38 @@
     return box;
   }
 
-  function fillSelect(select, values, selected) {
-    select.replaceChildren(...values.map((v) => el("option", { value: v, selected: v === selected }, label(v))));
-  }
 
   // ------------------------------------------------------------------ session
 
-  function signOut(msg) {
-    sessionStorage.removeItem(KEY_STORE);
+  function signedOut() {
     profile = null;
     clearPhotos();
     $("app").hidden = true;
-    $("who").hidden = true;
-    $("view-signin").hidden = false;
-    $("signin-error").textContent = msg || "";
-    $("signin-key").value = "";
+    $("view-pending").hidden = true;
   }
 
-  async function start() {
+  async function start(sess) {
+    const org = sess.organization;
+    $("who-org").textContent = org ? org.organization_name : "";
+    if (!org || org.status !== "verified") {
+      $("app").hidden = true;
+      $("pending-org").textContent = org ? org.organization_name : "";
+      $("pending-status").textContent = org ? label(org.status) : "no agency";
+      $("view-pending").hidden = false;
+      return;
+    }
     try {
       profile = await api("GET", "/v1/agency/me");
     } catch (e) {
-      if (e.status !== 401) {
-        sessionStorage.removeItem(KEY_STORE);
-        signOut(e.code === "not_law_enforcement"
-          ? "This key isn't for a verified law-enforcement agency. Contact the operator if your agency is awaiting verification."
-          : e.message);
-      }
+      $("view-pending").hidden = false;
+      $("pending-status").textContent = e.message;
       return;
     }
-    $("view-signin").hidden = true;
+    isAdmin = sess.account.role === "agency_admin";
+    for (const b of document.querySelectorAll(".admin-only")) b.hidden = !isAdmin;
+    $("view-pending").hidden = true;
     $("app").hidden = false;
-    $("who").hidden = false;
-    $("who-name").textContent = profile.organization_name;
-    $("who-state").textContent = profile.jurisdiction;
+    $("who-org").textContent = `${profile.organization_name} · ${profile.jurisdiction}`;
 
     const o = profile.tasking_options;
     const tf = $("tasking-form");
@@ -147,14 +83,12 @@
     showTab("taskings");
   }
 
-  // ------------------------------------------------------------------ tabs
-
-  function showTab(name) {
-    for (const b of document.querySelectorAll(".tabs button")) b.classList.toggle("active", b.dataset.tab === name);
-    for (const s of document.querySelectorAll(".tab")) s.hidden = s.id !== `tab-${name}`;
-    notify("");
+  function onTab(name) {
     if (name === "taskings") loadTaskings();
     if (name === "purchases") loadPurchases();
+    if (name === "usage") loadUsage();
+    if (name === "people") loadPeople();
+    if (name === "account") P.accountPanel($("tab-account"));
   }
 
   // ------------------------------------------------------------------ taskings
@@ -324,23 +258,133 @@
     } catch (e) { fail(e); }
   }
 
+  // ------------------------------------------------------------------ usage and billing
+
+  async function loadUsage() {
+    try {
+      const u = await api("GET", "/v1/agency/usage");
+      $("usage-body").replaceChildren(
+        el("p", {}, `${u.active_hotlist} plates on the hotlist now. A lookup costs ${money(u.price_cents)}.`),
+        P.table(["Month", "Lookups", "Refunded", "Lookup charges", "Hotlist alerts"],
+          u.months.map((m) => el("tr", {}, el("td", {}, m.month), el("td", {}, String(m.lookups)), el("td", {}, String(m.refunded)),
+                                 el("td", {}, money(m.amount_cents)), el("td", {}, String(m.alerts)))),
+          "No lookups or alerts yet."));
+      $("invoices-body").replaceChildren(u.invoices.length
+        ? P.table(["Invoice", "Date", "Amount", "Status"], u.invoices.map((i) => el("tr", {},
+            el("td", {}, i.number), el("td", {}, when(i.created_at)), el("td", {}, money(i.amount_cents)), el("td", {}, label(i.status)))))
+        : el("p", { class: "muted" }, u.billing_connected ? "No invoices yet."
+            : "Invoices will appear here once billing is switched on. Pilot agencies aren't charged."));
+    } catch (e) { fail(e); }
+  }
+
+  // ------------------------------------------------------------------ people
+
+  async function loadPeople() {
+    try {
+      const rows = await api("GET", "/v1/agency/users");
+      const me = P.session.account.account_id;
+      $("people-body").replaceChildren(P.table(["Name", "Email", "Role", "Status", "Authenticator", "Last sign-in", ""],
+        rows.map((u) => el("tr", {},
+          el("td", {}, u.name || ""), el("td", {}, u.email), el("td", {}, u.role === "agency_admin" ? "Administrator" : "Officer"),
+          el("td", {}, !u.active ? "Turned off" : u.invite_pending ? "Invite sent" : "Active"),
+          el("td", {}, u.mfa_enabled ? "On" : "Not set up"), el("td", {}, when(u.last_login_at)),
+          el("td", { class: "row-actions" }, u.account_id === me ? el("span", { class: "muted" }, "You") : [
+            u.active ? P.action("Turn off", async () => {
+              if (!window.confirm(`Turn off ${u.email}? They're signed out at once.`)) return;
+              await api("POST", `/v1/agency/users/${u.account_id}/deactivate`); loadPeople();
+            }, "danger") : P.action("Turn on", async () => { await api("POST", `/v1/agency/users/${u.account_id}/reactivate`); loadPeople(); }, "secondary"),
+            P.action(u.invite_pending ? "New invite link" : "Reset sign-in", async () => {
+              if (!u.invite_pending && !window.confirm(`Reset ${u.email}? They're signed out and must set a new password and authenticator.`)) return;
+              const r = await api("POST", `/v1/agency/users/${u.account_id}/reset`, { clear_mfa: true });
+              $("people-link").replaceChildren(P.secretBox(`Link for ${u.email}`, r.link, "We emailed it too. It works once."));
+              loadPeople();
+            }, "secondary"),
+          ])))));
+    } catch (e) { fail(e); }
+    $("apikey-box").replaceChildren(P.action("Issue a new API key", async () => {
+      if (!window.confirm("Issue a new API key? The current key stops working immediately.")) return;
+      const r = await api("POST", "/v1/agency/api-key");
+      $("apikey-box").replaceChildren(P.secretBox("New API key, shown once", r.api_key, "Store it in your system's secret settings now."));
+    }, "secondary"));
+  }
+
+  async function addPerson(ev) {
+    ev.preventDefault();
+    const f = ev.target;
+    try {
+      const r = await api("POST", "/v1/agency/users", { email: f.email.value.trim(), name: f.name.value.trim() || null, role: f.role.value });
+      $("people-link").replaceChildren(P.secretBox(`Invite for ${r.account.email}`, r.invite_url,
+        "We emailed this link. If it doesn't arrive, give it to them yourself. It works once and expires in 7 days."));
+      f.reset();
+      loadPeople();
+    } catch (e) { fail(e); }
+  }
+
+  // ------------------------------------------------------------------ audit export
+
+  async function exportAudit(ev) {
+    ev.preventDefault();
+    try { await P.download(`/v1/agency/audit?format=csv&days=${ev.target.days.value}`, `audit-${new Date().toISOString().slice(0, 10)}.csv`); }
+    catch (e) { fail(e); }
+  }
+
+  async function previewAudit() {
+    try {
+      const rows = await api("GET", `/v1/agency/audit?days=${$("audit-form").days.value}`);
+      $("audit-body").replaceChildren(P.table(["Time", "Action", "Plate", "Purpose", "Case", "By"],
+        rows.slice(0, 200).map((r) => el("tr", {}, el("td", {}, when(r.time_utc)), el("td", {}, label(r.action.replace(".", " "))),
+          el("td", { class: "plate" }, r.plate_or_target || ""), el("td", {}, label(r.purpose)), el("td", {}, r.case_reference || ""),
+          el("td", {}, r.by_email || "API key"))), "Nothing in this period."));
+    } catch (e) { fail(e); }
+  }
+
+  // ------------------------------------------------------------------ agency sign-up
+
+  async function showSignup() {
+    let opts = { agency_types: ["police_department", "sheriff_office", "state_police", "law_enforcement_agency"] };
+    try { opts = await api("GET", "/v1/signup/options"); } catch (_) { /* use defaults */ }
+    const sel = el("select", { name: "organization_type", required: true });
+    fillSelect(sel, opts.agency_types, "police_department");
+    P.authCard(
+      el("h1", {}, "Request access for your agency"),
+      el("p", { class: "muted" }, "For sworn law-enforcement agencies only. We verify every agency before it can see data. You'll be its first administrator and can add officers after."),
+      P.form([
+        P.input("Agency name", "organization_name", { required: true, minlength: 2, maxlength: 256 }),
+        el("label", {}, "Agency type", sel),
+        P.input("ORI number", "ori", { required: true, minlength: 3, maxlength: 32, spellcheck: "false" }),
+        P.input("State (2 letters)", "jurisdiction", { required: true, minlength: 2, maxlength: 2, autocapitalize: "characters" }),
+        P.input("Your name and rank", "name", { required: true, minlength: 2, maxlength: 128 }),
+        P.input("Your agency email", "email", { type: "email", required: true, autocomplete: "username" }),
+        P.input("Password (12+ characters)", "password", { type: "password", required: true, minlength: 12, autocomplete: "new-password" }),
+      ], "Request access", async (f) => {
+        const s = await api("POST", "/v1/signup/agency", {
+          organization_name: f.organization_name.value.trim(), organization_type: f.organization_type.value,
+          ori: f.ori.value.trim(), jurisdiction: f.jurisdiction.value.trim().toUpperCase(), name: f.name.value.trim(),
+          email: f.email.value.trim(), password: f.password.value });
+        P.route(s);
+      }, el("p", { class: "small" }, P.link("Back to sign in", () => P.showLogin()))));
+  }
+
   // ------------------------------------------------------------------ wiring
 
   document.addEventListener("DOMContentLoaded", () => {
-    $("signin-form").addEventListener("submit", (ev) => {
-      ev.preventDefault();
-      sessionStorage.setItem(KEY_STORE, $("signin-key").value.trim());
-      $("signin-key").value = "";
-      start();
-    });
-    $("signout").addEventListener("click", () => signOut());
-    for (const b of document.querySelectorAll(".tabs button")) b.addEventListener("click", () => showTab(b.dataset.tab));
+    showTab = P.tabs(onTab);
     $("tasking-form").addEventListener("submit", createTasking);
     $("show-ended").addEventListener("change", loadTaskings);
     $("refresh-taskings").addEventListener("click", loadTaskings);
     $("lookup-form").addEventListener("submit", checkPlate);
     $("refresh-purchases").addEventListener("click", loadPurchases);
     $("settings-form").addEventListener("submit", saveSettings);
-    if (sessionStorage.getItem(KEY_STORE)) start(); else signOut();
+    $("people-form").addEventListener("submit", addPerson);
+    $("audit-form").addEventListener("submit", exportAudit);
+    $("audit-preview").addEventListener("click", previewAudit);
+  });
+
+  P.boot({
+    roles: ["agency_admin", "officer"],
+    signinNote: "For verified law-enforcement agencies. Every search, view and photo is logged with your name.",
+    signup: { linkText: "Request access for your agency", show: showSignup },
+    onSignedIn: start,
+    onSignedOut: signedOut,
   });
 })();

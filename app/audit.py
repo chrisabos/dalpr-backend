@@ -27,7 +27,11 @@ def _body(at, actor_id, actor_role, action, target, detail) -> str:
 
 
 def record(db: Session, *, action: str, actor=None, target: str | None = None, detail: dict | None = None) -> AuditLog:
-    detail = detail or {}
+    detail = dict(detail or {})
+    by = getattr(actor, "portal_account", None)
+    if by is not None and "by_account" not in detail:
+        # A portal session acts for its agency or driver record; name the person who did it.
+        detail["by_account"], detail["by_email"] = by.id, by.email
     last = db.execute(select(AuditLog).order_by(AuditLog.seq.desc()).limit(1).with_for_update()).scalar_one_or_none()
     prev = last.hash if last else GENESIS
     at = utcnow()

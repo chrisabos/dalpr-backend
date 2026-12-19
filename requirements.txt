@@ -8,3 +8,4 @@ shapely>=2.0
 psycopg[binary]>=3.2
 opencv-python-headless>=4.9
 numpy>=1.26
+segno>=1.6

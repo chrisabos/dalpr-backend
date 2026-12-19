@@ -6,27 +6,27 @@
 <meta name="referrer" content="no-referrer">
 <title>Agency portal</title>
 <link rel="stylesheet" href="portal.css">
-<script src="portal.js" defer></script>
+<script src="common.js" defer></script>
+<script src="agency.js" defer></script>
 </head>
 <body>
 <header class="top">
   <div class="brand">Agency portal</div>
   <div id="who" class="who" hidden>
-    <span id="who-name"></span> <span id="who-state" class="tag"></span>
+    <span id="who-name"></span> <span id="who-org" class="tag"></span>
     <button id="signout" class="link" type="button">Sign out</button>
   </div>
 </header>
 
 <main>
-  <!-- Sign in -->
-  <section id="view-signin" class="card narrow" hidden>
-    <h1>Sign in</h1>
-    <p class="muted">Use your agency's API key. It stays in this browser tab only and is cleared when the tab closes.</p>
-    <form id="signin-form" autocomplete="off">
-      <label>API key <input id="signin-key" type="password" required spellcheck="false" autocomplete="off"></label>
-      <button type="submit">Sign in</button>
-      <p id="signin-error" class="error" role="alert"></p>
-    </form>
+  <div id="auth" hidden></div>
+
+  <!-- Signed in, agency not verified yet -->
+  <section id="view-pending" class="card narrow" hidden>
+    <h1>Waiting for verification</h1>
+    <p>Thanks for signing up <strong id="pending-org"></strong>. We check every agency (its ORI and a call to a
+      published number) before it can see any data. You'll get an email when it's done, usually within two business days.</p>
+    <p class="muted">Status: <span id="pending-status"></span></p>
   </section>
 
   <!-- Signed in -->
@@ -35,7 +35,11 @@
       <button type="button" data-tab="taskings" class="active">Hotlist</button>
       <button type="button" data-tab="lookup">Plate lookup</button>
       <button type="button" data-tab="purchases">Lookups history</button>
-      <button type="button" data-tab="settings">Alert settings</button>
+      <button type="button" data-tab="usage">Usage and billing</button>
+      <button type="button" data-tab="people" class="admin-only">People</button>
+      <button type="button" data-tab="settings" class="admin-only">Alert settings</button>
+      <button type="button" data-tab="audit" class="admin-only">Audit export</button>
+      <button type="button" data-tab="account">My account</button>
     </nav>
     <p id="notice" class="notice" role="status" hidden></p>
 
@@ -114,6 +118,59 @@
         </div>
       </div>
     </section>
+
+    <!-- Usage and billing -->
+    <section id="tab-usage" class="tab" hidden>
+      <div class="card">
+        <h2>Usage by month</h2>
+        <p class="muted">Lookups bought and hotlist alerts received. Refunded lookups aren't charged.</p>
+        <div id="usage-body"></div>
+      </div>
+      <div class="card">
+        <h2>Invoices</h2>
+        <div id="invoices-body"></div>
+      </div>
+    </section>
+
+    <!-- People (agency admins) -->
+    <section id="tab-people" class="tab" hidden>
+      <div class="card">
+        <h2>Add a person</h2>
+        <p class="muted">They get an email with a link to set a password, then add an authenticator app. Officers can use the hotlist and lookups. Administrators can also manage people, alert settings and the audit export.</p>
+        <form id="people-form" class="grid">
+          <label>Email <input name="email" type="email" required maxlength="320"></label>
+          <label>Name <input name="name" maxlength="128"></label>
+          <label>Role <select name="role"><option value="officer">Officer</option><option value="agency_admin">Administrator</option></select></label>
+          <div class="actions"><button type="submit">Send invite</button></div>
+        </form>
+        <div id="people-link"></div>
+      </div>
+      <div class="card">
+        <h2>People</h2>
+        <div id="people-body"></div>
+      </div>
+      <div class="card">
+        <h2>API key for your systems</h2>
+        <p class="muted">For connecting a dispatch or records system to the API. Issuing a new key stops the old one at once. People should sign in here instead of sharing a key.</p>
+        <div id="apikey-box"></div>
+      </div>
+    </section>
+
+    <!-- Audit export (agency admins) -->
+    <section id="tab-audit" class="tab" hidden>
+      <div class="card">
+        <h2>Audit export</h2>
+        <p class="muted">Every check, lookup, photo view and hotlist change made by your agency, with who did it, the purpose and the case number. The log is tamper-evident on our side.</p>
+        <form id="audit-form" class="grid">
+          <label>Period <select name="days"><option value="30">Last 30 days</option><option value="90" selected>Last 90 days</option><option value="366">Last 12 months</option></select></label>
+          <div class="actions"><button type="submit">Download CSV</button><button id="audit-preview" type="button" class="secondary">Show here</button></div>
+        </form>
+        <div id="audit-body"></div>
+      </div>
+    </section>
+
+    <!-- My account -->
+    <section id="tab-account" class="tab" hidden></section>
   </div>
 </main>
 <footer class="foot">
