@@ -75,3 +75,25 @@ def near_any(codes_to_check, lat: float, lon: float, within_km: float) -> str | 
         if distance_km_to_state(code, lat, lon) <= within_km:
             return code
     return None
+
+
+@lru_cache(maxsize=1)
+def outlines_json() -> bytes:
+    """State outlines for the operator console's scan map, simplified (~2 km) and rounded to keep it small.
+    Served from our own server so the console loads no third-party map tiles."""
+    from shapely.geometry import mapping
+    with gzip.open(DATA_FILE, "rt") as f:
+        fc = json.load(f)
+
+    def rnd(c):
+        return [rnd(x) for x in c] if isinstance(c[0], (list, tuple)) else [round(c[0], 2), round(c[1], 2)]
+
+    feats = []
+    for feat in fc["features"]:
+        g = shape(feat["geometry"]).simplify(0.02, preserve_topology=True)
+        if g.is_empty:
+            continue
+        m = mapping(g)
+        feats.append({"type": "Feature", "properties": {"code": feat["properties"]["code"]},
+                      "geometry": {"type": m["type"], "coordinates": rnd(m["coordinates"])}})
+    return json.dumps({"type": "FeatureCollection", "features": feats}, separators=(",", ":")).encode()

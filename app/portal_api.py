@@ -778,6 +778,71 @@ def admin_contributor_metrics(user_id: str, days: int = 30, _=Depends(admin), db
                           for v in [metrics.totals(db, [d.id], days).get(d.id, metrics.EMPTY)]}}
 
 
+# Scan map: counts per grid cell, never single reads. 3 decimal places of a degree is about 110 m.
+HEATMAP_MAX_CELLS = 20000
+
+
+@router.get("/v1/admin/sightings/heatmap")
+def admin_heatmap(days: int = 7, digits: int = 3, _=Depends(admin), db: Session = Depends(get_db)):
+    """Where plates were read: [lat, lon, count] per grid cell, rejected reads left out. days=0 means
+    everything still kept (retention already purges old reads)."""
+    from sqlalchemy import Numeric, cast
+    from .models import SightingStatus
+    digits = min(max(digits, 1), 3)
+    lat = func.round(cast(Sighting.lat, Numeric(10, 6)), digits)
+    lon = func.round(cast(Sighting.lon, Numeric(10, 6)), digits)
+    q = select(lat, lon, func.count()).where(Sighting.status != SightingStatus.rejected)
+    since = None
+    if days > 0:
+        since = utcnow() - timedelta(days=min(days, 3660))
+        q = q.where(Sighting.observed_at >= since)
+    q = q.group_by(lat, lon).order_by(func.count().desc()).limit(HEATMAP_MAX_CELLS + 1)
+    rows = db.execute(q).all()
+    cells = [[float(a), float(b), int(n)] for a, b, n in rows[:HEATMAP_MAX_CELLS]]
+    return {"days": days, "digits": digits, "since": since, "cells": cells,
+            "total": sum(c[2] for c in cells), "truncated": len(rows) > HEATMAP_MAX_CELLS}
+
+
+@router.get("/v1/admin/map/states", include_in_schema=False)
+def admin_map_states(request: Request, _=Depends(admin)):
+    """State outlines for the scan map, from the boundary file the server already ships (no map tiles)."""
+    from . import geo
+    body, headers = geo.outlines_json(), {"Cache-Control": "private, max-age=86400", "Vary": "Accept-Encoding"}
+    if "gzip" in request.headers.get("accept-encoding", ""):
+        body, headers["Content-Encoding"] = _gzipped_outlines(), "gzip"
+    return Response(body, media_type="application/json", headers=headers)
+
+
+def _gzipped_outlines() -> bytes:
+    import gzip
+    from . import geo
+    global _OUTLINES_GZ
+    if _OUTLINES_GZ is None:
+        _OUTLINES_GZ = gzip.compress(geo.outlines_json(), mtime=0)
+    return _OUTLINES_GZ
+
+
+_OUTLINES_GZ: bytes | None = None
+
+
+@router.get("/v1/admin/sightings/recent")
+def admin_recent_sightings(limit: int = 10, actor=Depends(admin), db: Session = Depends(get_db)):
+    """The newest uploads, whatever their status, so staff can eyeball what cameras are sending.
+    Shows plates with places and times, so each viewing is audited."""
+    limit = min(max(limit, 1), 50)
+    rows = db.execute(select(Sighting, User.email).join(User, User.id == Sighting.contributor_id, isouter=True)
+                      .order_by(Sighting.created_at.desc(), Sighting.id.desc()).limit(limit)).all()
+    out = [{"id": s.id, "plate": s.plate, "plate_region": s.plate_region, "observed_at": s.observed_at,
+            "uploaded_at": s.created_at, "lat": s.lat, "lon": s.lon, "jurisdiction": s.jurisdiction,
+            "confidence": s.confidence, "status": s.status.value, "reason": s.flag_reason,
+            "contributor_id": s.contributor_id, "driver_email": email,
+            "photo_url": f"/v1/admin/sightings/{s.id}/photo" if s.image_ref else None} for s, email in rows]
+    audit.record(db, action="sightings.recent_viewed", actor=actor, target=None,
+                 detail={"count": len(out), "plates": [r["plate"] for r in out],
+                         "sighting_ids": [r["id"] for r in out]})
+    return out
+
+
 @router.post("/v1/admin/buyers/{user_id}/invite", status_code=201)
 def admin_invite_agency(user_id: str, body: InviteIn, actor=Depends(admin), db: Session = Depends(get_db)):
     """Give an agency (for example one set up through the API) its first portal administrator."""
