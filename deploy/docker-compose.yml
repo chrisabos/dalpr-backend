@@ -53,6 +53,7 @@ services:
       - "8443:8443"   # staging (docker-compose.staging.yml), same certificate
     environment:
       DOMAIN: ${DOMAIN:?set in .env}
+      ALSO_SERVE: ${ALSO_SERVE:-}   # optional extra names for the same site (see Caddyfile)
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data

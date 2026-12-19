@@ -35,6 +35,19 @@ password and admin key, starts the stack, sets up a nightly `pg_dump` to `/var/b
 and prints the live URL. With no domain it uses the Linode's own name, `<ip-with-dashes>.ip.linodeusercontent.com`.
 Read the admin key with `cat deploy/.env`. Update later with `cd deploy && docker compose up -d --build`. The API won't start until `deploy/business.env` exists (see "How money flows").
 
+### Moving to your own domain
+
+1. At your DNS host, point the domain at the Linode: an `A` record for `@` (and one for `www` if you want it)
+   with the Linode's IPv4 address. Add `AAAA` records only if you also want IPv6. Check with `dig +short yourdomain.com`.
+2. On the Linode, edit `deploy/.env` in the production folder: set `DOMAIN=yourdomain.com`, and list any old or extra
+   names in `ALSO_SERVE` (space separated) so they keep serving the same site, for example
+   `ALSO_SERVE="www.yourdomain.com 1-2-3-4.ip.linodeusercontent.com"`. Keep the old name there while cameras
+   registered with it are in the field: they upload with POST, and their client won't follow a redirect.
+3. In the staging folder's `deploy/.env`, change `PUBLIC_URL` to `https://yourdomain.com:8443`.
+4. `bash deploy/redeploy.sh` in production, then in staging. Caddy gets a certificate for every name on its own.
+
+Deploys never touch `deploy/.env`, so the domain stays set across later merges.
+
 ### Automatic deploys (GitHub Actions)
 
 `.github/workflows/ci.yml` runs the tests (SQLite and Postgres 16) and a Docker build on every pull request and

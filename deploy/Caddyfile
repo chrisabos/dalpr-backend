@@ -1,4 +1,7 @@
-{$DOMAIN} {
+# DOMAIN (deploy/.env) is the main name. ALSO_SERVE (optional, deploy/.env) lists more names that get the
+# same site, space separated, e.g. the Linode's old built-in name so cameras registered with it keep working.
+# They are served, not redirected: the camera's uploader (urllib) won't repeat a POST after a redirect.
+{$DOMAIN} {$ALSO_SERVE} {
 	encode gzip
 	header {
 		Strict-Transport-Security "max-age=31536000"
