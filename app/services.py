@@ -121,7 +121,8 @@ def ingest_sighting(db: Session, contributor: User, data: dict) -> tuple[str, Si
                  observed_at=observed_at, lat=lat, lon=lon, jurisdiction=code, confidence=data.get("confidence"),
                  # Photos arrive only via upload_photo; a client-supplied image_ref is ignored (never a path).
                  image_ref=None, status=status, flag_reason=flag_reason,
-                 client_report_id=data.get("client_report_id"))
+                 client_report_id=data.get("client_report_id"),
+                 gps_locked=data.get("gps_locked", True) is not False, gps_fix_age_s=data.get("gps_fix_age_s"))
     db.add(s)
     db.flush()
     return status.value, s, flag_reason
@@ -318,7 +319,8 @@ def purchase_report(db: Session, buyer: User, purchase_id: str) -> dict:
             "price_cents": p.price_cents, "status": p.status.value, "created_at": p.created_at,
             "purged": s is None,
             "sighting": None if s is None else {"observed_at": s.observed_at, "lat": s.lat, "lon": s.lon,
-                                                "jurisdiction": s.jurisdiction, "confidence": s.confidence},
+                                                "jurisdiction": s.jurisdiction, "confidence": s.confidence,
+                                                "gps_locked": s.gps_locked, "gps_fix_age_s": s.gps_fix_age_s},
             # Only the plate's newest photo is kept, so a newer sighting can replace this one.
             "photo_url": f"/v1/purchases/{p.id}/photo" if has_photo else None}
 

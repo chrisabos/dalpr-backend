@@ -137,7 +137,9 @@ def _sighting_view(s: Sighting | None, tasking_id: str | None = None) -> dict | 
     if s is None:
         return None
     out = {"observed_at": s.observed_at, "lat": s.lat, "lon": s.lon, "jurisdiction": s.jurisdiction,
-           "confidence": s.confidence}
+           "confidence": s.confidence,
+           # False: no GPS lock when the plate was seen; lat/lon is the camera's last known spot.
+           "gps_locked": s.gps_locked, "gps_fix_age_s": s.gps_fix_age_s}
     if tasking_id:
         # Fetch with the agency's API key; lets an officer confirm the plate before acting.
         out["photo_url"] = f"/v1/taskings/{tasking_id}/photo" if s.image_ref else None
@@ -291,7 +293,11 @@ def deliver_pending(db: Session, limit: int = 200) -> dict:
             notify.notifier.send_email(
                 to=bp.alert_email, subject=f"Plate {t.plate} sighted ({t.reason}, case {t.case_reference})",
                 body=f"Seen {s_['observed_at']:%Y-%m-%d %H:%M} UTC at {s_['lat']:.5f},{s_['lon']:.5f} "
-                     f"({s_['jurisdiction']}). Alert {a.id}.")
+                     f"({s_['jurisdiction']}). "
+                     + ("" if s_.get("gps_locked", True) else
+                        "NO GPS LOCK when seen: the location is the camera's last known position"
+                        + (f", {s_['gps_fix_age_s']:.0f} s old. " if s_.get("gps_fix_age_s") is not None else ". "))
+                     + f"Alert {a.id}.")
         delivered = (bp.alert_webhook_url and not errors) or (not bp.alert_webhook_url and bp.alert_email)
         if delivered:
             a.status, a.delivered_at, a.last_error = AlertStatus.delivered, utcnow(), None

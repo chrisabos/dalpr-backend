@@ -107,3 +107,36 @@ def test_batch_mixed_results(client):
     ]}
     res = client.post("/v1/sightings", json=body, headers=c).json()
     assert [r["result"] for r in res] == ["accepted", "rejected", "accepted"]
+
+
+def test_no_gps_lock_flag_is_stored_and_given_to_the_buyer(client):
+    from tests.conftest import buy, make_buyer
+    c, _ = make_contributor(client, "a@example.com")
+    assert report(client, c, gps_locked=False, gps_fix_age_s=95.5)["result"] == "accepted"
+    b, _ = make_buyer(client)
+    p = buy(client, b).json()
+    s = client.get(f"/v1/purchases/{p['purchase_id']}", headers=b).json()["sighting"]
+    assert s["gps_locked"] is False and s["gps_fix_age_s"] == 95.5
+
+
+def test_older_cameras_without_the_flag_count_as_locked(client):
+    from tests.conftest import ADMIN
+    c, _ = make_contributor(client, "a@example.com")
+    assert report(client, c)["result"] == "accepted"
+    [s] = client.get("/v1/admin/sightings/recent", headers=ADMIN).json()
+    assert s["gps_locked"] is True and s["gps_fix_age_s"] is None
+
+
+def test_existing_database_gets_the_gps_lock_columns(tmp_path):
+    from sqlalchemy import create_engine, inspect, text
+    from app.db import init_db
+    eng = create_engine(f"sqlite:///{tmp_path}/old.db")
+    with eng.begin() as conn:  # a sightings table from before the GPS lock columns
+        conn.execute(text("CREATE TABLE sightings (id VARCHAR(32) PRIMARY KEY, plate VARCHAR(16), lat FLOAT, lon FLOAT)"))
+        conn.execute(text("INSERT INTO sightings (id, plate, lat, lon) VALUES ('x', 'ABC123', 30.2, -97.7)"))
+    init_db(eng)
+    init_db(eng)  # idempotent
+    cols = {c["name"] for c in inspect(eng).get_columns("sightings")}
+    assert {"gps_locked", "gps_fix_age_s"} <= cols
+    with eng.connect() as conn:
+        assert conn.execute(text("SELECT gps_locked FROM sightings")).scalar() in (1, True)

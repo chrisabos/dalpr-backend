@@ -105,6 +105,10 @@ class Sighting(Base):
     status: Mapped[SightingStatus] = mapped_column(Enum(SightingStatus), default=SightingStatus.accepted)
     flag_reason: Mapped[str | None] = mapped_column(String(256))
     client_report_id: Mapped[str | None] = mapped_column(String(64))  # idempotency from the device
+    # No GPS lock at the time of the picture: lat/lon is the camera's last known coordinate, this old.
+    # Added after launch; db.add_missing_columns puts them on existing databases.
+    gps_locked: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1", nullable=False)
+    gps_fix_age_s: Mapped[float | None] = mapped_column(Float)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
     __table_args__ = (
@@ -242,8 +246,9 @@ class TaskingAlert(Base):
 
 
 # ---------------------------------------------------------------- web portal accounts
-# New tables only (no new columns on existing ones): the server builds its schema with create_all,
-# which adds missing tables to a live database but never alters existing ones.
+# New tables only: the server builds its schema with create_all, which adds missing tables to a
+# live database but never alters existing ones. A new column on an existing table also needs an
+# entry in db.ADDED_COLUMNS.
 
 class PortalRole(str, enum.Enum):
     agency_admin = "agency_admin"  # runs an agency's portal: officers, alert settings, API key

@@ -834,7 +834,8 @@ def admin_recent_sightings(limit: int = 10, actor=Depends(admin), db: Session = 
                       .order_by(Sighting.created_at.desc(), Sighting.id.desc()).limit(limit)).all()
     out = [{"id": s.id, "plate": s.plate, "plate_region": s.plate_region, "observed_at": s.observed_at,
             "uploaded_at": s.created_at, "lat": s.lat, "lon": s.lon, "jurisdiction": s.jurisdiction,
-            "confidence": s.confidence, "status": s.status.value, "reason": s.flag_reason,
+            "confidence": s.confidence, "gps_locked": s.gps_locked, "gps_fix_age_s": s.gps_fix_age_s,
+            "status": s.status.value, "reason": s.flag_reason,
             "contributor_id": s.contributor_id, "driver_email": email,
             "photo_url": f"/v1/admin/sightings/{s.id}/photo" if s.image_ref else None} for s, email in rows]
     audit.record(db, action="sightings.recent_viewed", actor=actor, target=None,
