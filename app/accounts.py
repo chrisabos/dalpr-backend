@@ -1,7 +1,9 @@
 """Web portal sign-in: accounts, passwords, authenticator-app codes, sessions, invite links and
 device pairing.
 
-One sign-in system serves all three portals (agency, driver, operator console). A browser holds a
+One sign-in system serves all three portals (agency, driver, operator console), and one account can
+open several of them: its first portal is Account.role/user_id, and AccountPortal rows link more. Each
+request acts in the portal its endpoint belongs to (see acting_user). A browser holds a
 random session token in an HttpOnly cookie; the server stores only its hash. Changing requests made
 with the cookie must also carry the session's CSRF token in an X-CSRF-Token header.
 
@@ -25,7 +27,7 @@ from sqlalchemy.orm import Session
 from . import audit, notify
 from .config import settings
 from .db import utcnow
-from .models import Account, AccountToken, Device, PairingRequest, PortalRole, Role, User, WebSession
+from .models import Account, AccountPortal, AccountToken, Device, PairingRequest, PortalRole, Role, User, WebSession
 from .services import ServiceError
 
 COOKIE = "dalpr_session"
@@ -106,13 +108,85 @@ def otpauth_uri(account: Account, secret: str) -> str:
 
 
 def mfa_required(account: Account) -> bool:
-    return account.role.value in settings.portal_mfa_roles
+    """True when any portal the account opens needs the second step."""
+    return any(role.value in settings.portal_mfa_roles for role, _ in memberships(account))
+
+
+# ---------------------------------------------------------------- portals an account opens
+
+# portal key -> (path, name). The agency portal serves both agency roles.
+PORTALS = {"agency": ("/portal/", "Agency portal"), "driver": ("/portal/driver/", "Driver portal"),
+           "admin": ("/portal/admin/", "Operator console")}
+# Which portal roles can act with each API role.
+_ROLES_FOR = {Role.buyer: AGENCY_ROLES, Role.contributor: (PortalRole.driver,), Role.admin: (PortalRole.staff,)}
+
+
+def portal_key(role: PortalRole) -> str:
+    return {PortalRole.driver: "driver", PortalRole.staff: "admin"}.get(role, "agency")
+
+
+def portal_path(role: PortalRole) -> str:
+    return PORTALS[portal_key(role)][0]
+
+
+def memberships(acct: Account) -> list[tuple[PortalRole, str | None]]:
+    """(role, user_id) for every portal the account opens, its first portal first."""
+    return [(acct.role, acct.user_id)] + [(p.role, p.user_id) for p in acct.extra_portals]
+
+
+def membership(acct: Account, key: str) -> tuple[PortalRole, str | None] | None:
+    return next(((r, u) for r, u in memberships(acct) if portal_key(r) == key), None)
+
+
+def portal_list(acct: Account) -> list[dict]:
+    out = []
+    for role, user_id in memberships(acct):
+        key = portal_key(role)
+        out.append({"portal": key, "path": PORTALS[key][0], "name": PORTALS[key][1], "role": role.value,
+                    "user_id": user_id})
+    return out
+
+
+def link_portal(db: Session, acct: Account, role: PortalRole, user_id: str | None, *, actor=None) -> AccountPortal:
+    """Lets an existing account open one more portal with the same sign-in."""
+    if membership(acct, portal_key(role)) is not None:
+        raise ServiceError(409, "portal_linked", f"this account already opens the {PORTALS[portal_key(role)][1].lower()}")
+    if (role == PortalRole.staff) != (user_id is None):
+        raise ServiceError(422, "bad_link", "staff links have no user; every other portal needs one")
+    needed_mfa = mfa_required(acct)
+    row = AccountPortal(account_id=acct.id, role=role, user_id=user_id,
+                        created_by=getattr(actor, "id", None))
+    acct.extra_portals.append(row)
+    db.flush()
+    if mfa_required(acct) and not needed_mfa and not acct.totp_secret:
+        # The new portal needs an authenticator app: sign them out so the next sign-in asks for one.
+        _end_sessions(db, acct.id)
+    audit.record(db, action="account.portal_linked", actor=actor, target=acct.id,
+                 detail={"portal": portal_key(role), "role": role.value, "user_id": user_id})
+    return row
+
+
+def unlink_portal(db: Session, acct: Account, key: str, *, actor=None) -> None:
+    """Takes one portal away from an account that opens others; the account keeps the rest."""
+    found = membership(acct, key)
+    if found is None:
+        raise ServiceError(404, "portal_not_linked", "this account doesn't open that portal")
+    if not acct.extra_portals:
+        raise ServiceError(409, "last_portal", "this is the account's only portal; turn the account off instead")
+    if portal_key(acct.role) == key:
+        # The first portal is going: the next linked one takes its place.
+        nxt = acct.extra_portals[0]
+        acct.role, acct.user_id = nxt.role, nxt.user_id
+        acct.extra_portals.remove(nxt)
+    else:
+        acct.extra_portals.remove(next(p for p in acct.extra_portals if portal_key(p.role) == key))
+    db.flush()
+    _end_sessions(db, acct.id)
+    audit.record(db, action="account.portal_unlinked", actor=actor, target=acct.id,
+                 detail={"portal": key, "role": found[0].value, "user_id": found[1]})
 
 
 # ---------------------------------------------------------------- accounts and links
-
-def portal_path(role: PortalRole) -> str:
-    return {PortalRole.driver: "/portal/driver/", PortalRole.staff: "/portal/admin/"}.get(role, "/portal/")
 
 
 def create_account(db: Session, *, email: str, role: PortalRole, user_id: str | None, name: str | None = None,
@@ -320,27 +394,36 @@ def logout(db: Session, token: str | None) -> None:
 class StaffActor:
     """Operator console sessions act with the admin role, recorded under the staff member's own id."""
     role = Role.admin
+    portal_role = PortalRole.staff
 
     def __init__(self, account: Account):
         self.id = account.id
         self.portal_account = account
 
 
-def acting_user(db: Session, acct: Account):
-    if acct.role == PortalRole.staff:
-        return StaffActor(acct)
-    user = db.get(User, acct.user_id) if acct.user_id else None
-    if user is None or not user.active:
-        return None
-    user.portal_account = acct  # audit.record adds who did it to every entry
-    return user
+def acting_user(db: Session, acct: Account, want: Role | None = None):
+    """Who a signed-in account acts as. ``want`` is the API role the endpoint needs: an account that
+    opens several portals acts as its agency for agency endpoints, its driver record for driver
+    endpoints and as staff for the console. Without ``want``, its first portal."""
+    for role, user_id in memberships(acct):
+        if want is not None and role not in _ROLES_FOR.get(want, ()):
+            continue
+        if role == PortalRole.staff:
+            return StaffActor(acct)
+        user = db.get(User, user_id) if user_id else None
+        if user is None or not user.active:
+            continue
+        user.portal_account = acct  # audit.record adds who did it to every entry
+        user.portal_role = role
+        return user
+    return None
 
 
 def account_view(acct: Account) -> dict:
     return {"account_id": acct.id, "email": acct.email, "name": acct.name, "role": acct.role.value,
             "mfa_enabled": bool(acct.totp_secret), "mfa_required": mfa_required(acct), "active": acct.active,
             "invite_pending": acct.password_hash is None, "created_at": acct.created_at,
-            "last_login_at": acct.last_login_at}
+            "last_login_at": acct.last_login_at, "portals": portal_list(acct)}
 
 
 # ---------------------------------------------------------------- devices and pairing

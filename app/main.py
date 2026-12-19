@@ -5,7 +5,7 @@ from pathlib import Path
 
 from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import JSONResponse, RedirectResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
@@ -63,12 +63,43 @@ _PORTAL_HEADERS = {
 }
 
 
+# The public home page and the shared sign-in page (app/site/) get the same strict headers.
+_SITE_DIR = Path(__file__).parent / "site"
+_SITE_PATHS = ("/", "/index.html", "/site.css", "/signin", "/signin/", "/signin/index.html", "/signin/signin.js")
+
+
 @app.middleware("http")
 async def _portal_headers(request: Request, call_next):
     response = await call_next(request)
-    if request.url.path == "/portal" or request.url.path.startswith("/portal/"):
+    path = request.url.path
+    if path == "/portal" or path.startswith("/portal/") or path in _SITE_PATHS:
         response.headers.update(_PORTAL_HEADERS)
     return response
+
+
+@app.get("/", include_in_schema=False)
+def home():
+    return FileResponse(_SITE_DIR / "index.html", media_type="text/html")
+
+
+@app.get("/site.css", include_in_schema=False)
+def site_css():
+    return FileResponse(_SITE_DIR / "site.css", media_type="text/css")
+
+
+@app.get("/signin", include_in_schema=False)
+def signin_root():
+    return RedirectResponse("/signin/", status_code=308)
+
+
+@app.get("/signin/", include_in_schema=False)
+def signin_page():
+    return FileResponse(_SITE_DIR / "signin" / "index.html", media_type="text/html")
+
+
+@app.get("/signin/signin.js", include_in_schema=False)
+def signin_js():
+    return FileResponse(_SITE_DIR / "signin" / "signin.js", media_type="text/javascript")
 
 
 @app.get("/portal", include_in_schema=False)
