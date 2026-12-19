@@ -3,6 +3,7 @@
   python -m app.cli deliver-alerts   # every minute: retry pending tasking alerts
   python -m app.cli expire-taskings  # hourly: mark expired taskings (matching also checks expiry)
   python -m app.cli create-staff EMAIL [NAME]  # first operator console login: prints a set-password link
+  python -m app.cli seed-demo EMAIL            # STAGING ONLY: fake agency/drivers/reads; EMAIL runs the agency
 """
 import sys
 
@@ -29,6 +30,17 @@ if __name__ == "__main__":
         init_db()
         with SessionLocal() as db:
             print(create_staff(db, sys.argv[2], " ".join(sys.argv[3:]) or None))
+            db.commit()
+        sys.exit(0)
+    if len(sys.argv) >= 3 and sys.argv[1] == "seed-demo":
+        from .demo import DemoError, seed
+        init_db()
+        with SessionLocal() as db:
+            try:
+                print(seed(db, sys.argv[2]))
+            except DemoError as e:
+                print(e)
+                sys.exit(1)
             db.commit()
         sys.exit(0)
     job = JOBS.get(sys.argv[1] if len(sys.argv) > 1 else "")
