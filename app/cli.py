@@ -4,6 +4,7 @@
   python -m app.cli expire-taskings  # hourly: mark expired taskings (matching also checks expiry)
   python -m app.cli create-staff EMAIL [NAME]  # first operator console login: prints a set-password link
   python -m app.cli seed-demo EMAIL            # STAGING ONLY: fake agency/drivers/reads; EMAIL runs the agency
+  python -m app.cli seed-demo-driver EMAIL     # STAGING ONLY, after seed-demo: adds a filled-in driver portal to EMAIL
 """
 import sys
 
@@ -32,12 +33,12 @@ if __name__ == "__main__":
             print(create_staff(db, sys.argv[2], " ".join(sys.argv[3:]) or None))
             db.commit()
         sys.exit(0)
-    if len(sys.argv) >= 3 and sys.argv[1] == "seed-demo":
-        from .demo import DemoError, seed
+    if len(sys.argv) >= 3 and sys.argv[1] in ("seed-demo", "seed-demo-driver"):
+        from .demo import DemoError, seed, seed_driver
         init_db()
         with SessionLocal() as db:
             try:
-                print(seed(db, sys.argv[2]))
+                print((seed if sys.argv[1] == "seed-demo" else seed_driver)(db, sys.argv[2]))
             except DemoError as e:
                 print(e)
                 sys.exit(1)
