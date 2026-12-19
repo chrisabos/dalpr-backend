@@ -5,10 +5,10 @@
   const P = window.Portal;
   const { api, el, label, money, when, ago, notify, fail } = P;
   const $ = (id) => document.getElementById(id);
-  let showTab = null, profile = null, pollTimer = null;
+  let showTab = null, profile = null, pollTimer = null, setupTimer = null;
 
   function onTab(name) {
-    if (pollTimer && name !== "devices") { clearInterval(pollTimer); pollTimer = null; }
+    if (name !== "devices") stopTimers();
     if (name === "home") loadHome();
     if (name === "devices") loadDevices();
     if (name === "earnings") loadEarnings();
@@ -20,6 +20,11 @@
     $("app").hidden = false;
     try { profile = await api("GET", "/v1/me/profile"); } catch (e) { fail(e); }
     showTab("home");
+  }
+
+  function stopTimers() {
+    if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+    if (setupTimer) { clearInterval(setupTimer); setupTimer = null; }
   }
 
   const stat = (n, k, cls) => el("div", { class: `stat ${cls || ""}` }, el("div", { class: "n" }, n), el("div", { class: "k" }, k));
@@ -69,6 +74,7 @@
             el("td", {}, String(d.uploads_today)), el("td", {}, d.last_state || ""), el("td", {}, d.software_version || ""),
             el("td", {}, when(d.paired_at)),
             el("td", { class: "row-actions" },
+              P.action("Hotspot", () => openSetupLink(d), "secondary"),
               P.action("Rename", async () => {
                 const name = window.prompt("New name for this camera", d.name);
                 if (!name || !name.trim()) return;
@@ -83,6 +89,70 @@
               }, "danger")));
         }), "No cameras yet. Pair one above."));
     } catch (e) { fail(e); }
+  }
+
+  // A paired camera's setup page (to set the hotspot) opens only through a short-lived link from here.
+  async function openSetupLink(d) {
+    const box = $("link-status");
+    try {
+      const r = await api("POST", `/v1/me/devices/${d.device_id}/setup-link`);
+      box.replaceChildren(el("p", {}, `Setup page for ${d.name}: `,
+        el("a", { href: r.url, target: "_blank", rel: "noopener noreferrer", class: "button" }, "Open camera setup"),
+        el("span", { class: "muted small" }, " Works for 15 minutes, on your home Wi-Fi.")));
+    } catch (e) {
+      box.replaceChildren(el("p", { class: "warn" }, e.message || String(e)));
+    }
+  }
+
+  // ------------------------------------------------------------------ add a camera (phone on home Wi-Fi)
+
+  function cameraLinks(cams) {
+    if (!cams.length) {
+      return el("div", {},
+        el("p", { class: "warn" }, "No camera found on this connection yet. Make sure this phone is on the same home Wi-Fi as the camera, and the camera has been on for 2 minutes. This checks again every few seconds."),
+        el("p", { class: "muted small" }, "Still nothing? Try ",
+          el("a", { href: "http://dalpr.local/", target: "_blank", rel: "noopener noreferrer" }, "http://dalpr.local"),
+          " (works if you left the hostname as dalpr in Imager)."));
+    }
+    return el("div", {}, el("p", {}, cams.length === 1 ? "Found your camera:" : "Found these cameras on your Wi-Fi:"),
+      el("ul", { class: "camera-links" }, cams.map((c) => el("li", {},
+        el("a", { href: c.setup_url, target: "_blank", rel: "noopener noreferrer", class: "button" },
+          cams.length === 1 ? "Open camera setup" : `Open camera …${c.camera}`),
+        el("span", { class: "muted small" }, ` last seen ${ago(c.seen_at)}`)))));
+  }
+
+  async function addCamera() {
+    const box = $("setup-box");
+    stopTimers();
+    let r;
+    try { r = await api("POST", "/v1/me/devices/setup-code"); } catch (e) { fail(e); return; }
+    const before = new Set(((await api("GET", "/v1/me/devices")).devices || []).map((d) => d.device_id));
+    const expires = new Date(r.expires_at + "Z");
+    const left = el("span", { class: "muted small" });
+    const links = el("div", {}, cameraLinks(r.cameras));
+    box.replaceChildren(
+      el("p", {}, "Type this code on the camera's setup page:"),
+      el("div", { class: "setup-code" }, r.code), left, links);
+    let ticks = 0;
+    const tick = async () => {
+      const secs = Math.max(0, Math.round((expires - Date.now()) / 1000));
+      left.textContent = secs ? `Expires in ${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}.` : "This code has expired. Tap Add camera for a new one.";
+      if (!secs) { stopTimers(); return; }
+      if (ticks++ % 5) return;  // every 5 s: did a camera pair, and which cameras are on this Wi-Fi?
+      try {
+        const devs = await api("GET", "/v1/me/devices");
+        const fresh = devs.devices.find((d) => !before.has(d.device_id));
+        if (fresh) {
+          stopTimers();
+          box.replaceChildren(el("p", { class: "health-ok" }, `Camera online: ${fresh.name}. You can put it in the car now.`));
+          loadDevices();
+          return;
+        }
+        links.replaceChildren(cameraLinks((await api("GET", "/v1/me/devices/nearby")).cameras));
+      } catch (e) { /* keep trying */ }
+    };
+    tick();
+    setupTimer = setInterval(tick, 1000);
   }
 
   async function pair(ev) {
@@ -140,7 +210,11 @@
 
   // ------------------------------------------------------------------ sign-up
 
-  function showSignup() {
+  async function showSignup() {
+    let states = [];
+    try { states = (await api("GET", "/v1/signup/options")).driver_states || []; } catch (e) { /* shown below */ }
+    const stateSelect = el("select", { name: "home_state", required: true },
+      el("option", { value: "" }, "Choose your state"), states.map((s) => el("option", { value: s }, s)));
     P.authCard(
       el("h1", {}, "Become a driver"),
       el("p", { class: "muted" }, "Put a camera on your dash, drive as you normally do, and earn when police buy a sighting you reported. You must be 18 or older."),
@@ -148,10 +222,14 @@
         P.input("Your name", "name", { maxlength: 128, autocomplete: "name" }),
         P.input("Email", "email", { type: "email", required: true, autocomplete: "username" }),
         P.input("Password (12+ characters)", "password", { type: "password", required: true, minlength: 12, autocomplete: "new-password" }),
+        el("label", {}, "Home state", stateSelect),
+        el("p", { class: "muted small" }, states.length
+          ? "Sign-up is open only in these states for now."
+          : "Sign-up isn't open in any state yet."),
         el("label", { class: "inline" }, el("input", { type: "checkbox", name: "agree", required: true }),
           "I agree to the driver terms and privacy policy"),
       ], "Create account", async (f) => {
-        P.route(await api("POST", "/v1/signup/driver", { name: f.name.value.trim() || null, email: f.email.value.trim(), password: f.password.value }));
+        P.route(await api("POST", "/v1/signup/driver", { name: f.name.value.trim() || null, email: f.email.value.trim(), password: f.password.value, home_state: f.home_state.value }));
       }, el("p", { class: "small" }, P.link("I already have an account", () => P.showLogin()))));
   }
 
@@ -159,6 +237,7 @@
     showTab = P.tabs(onTab);
     $("pair-form").addEventListener("submit", pair);
     $("refresh-devices").addEventListener("click", loadDevices);
+    $("add-camera").addEventListener("click", addCamera);
   });
 
   P.boot({
@@ -166,6 +245,6 @@
     signinNote: "Drivers: see your cameras, earnings and payouts.",
     signup: { linkText: "Create a driver account", show: showSignup },
     onSignedIn: start,
-    onSignedOut: () => { $("app").hidden = true; if (pollTimer) { clearInterval(pollTimer); pollTimer = null; } },
+    onSignedOut: () => { $("app").hidden = true; stopTimers(); },
   });
 })();

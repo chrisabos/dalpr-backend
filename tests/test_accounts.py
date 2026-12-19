@@ -120,8 +120,8 @@ def test_password_hash_and_totp_basics():
 
 def test_driver_signup_session_csrf_and_logout(client):
     b = Browser(client)
-    assert client.post("/v1/signup/driver", json={"email": "d@example.com", "password": PW}).status_code == 400
-    r = b.post("/v1/signup/driver", {"email": "D@example.com", "password": PW, "name": "Dee"})
+    assert client.post("/v1/signup/driver", json={"email": "d@example.com", "password": PW, "home_state": "SC"}).status_code == 400
+    r = b.post("/v1/signup/driver", {"email": "D@example.com", "password": PW, "home_state": "SC", "name": "Dee"})
     assert r.status_code == 201, r.text
     assert r.json()["stage"] == "signed_in" and r.json()["portal"] == "/portal/driver/"
     cookie = r.headers["set-cookie"].lower()
@@ -137,14 +137,14 @@ def test_driver_signup_session_csrf_and_logout(client):
     assert b.post("/v1/auth/logout").status_code == 200
     assert b.get("/v1/me/balance").status_code == 401
     # Same email twice is refused; weak passwords too.
-    assert Browser(client).post("/v1/signup/driver", {"email": "d@example.com", "password": PW}).status_code == 409
-    assert Browser(client).post("/v1/signup/driver", {"email": "e@example.com", "password": "short"}).status_code == 422
+    assert Browser(client).post("/v1/signup/driver", {"email": "d@example.com", "password": PW, "home_state": "SC"}).status_code == 409
+    assert Browser(client).post("/v1/signup/driver", {"email": "e@example.com", "password": "short", "home_state": "SC"}).status_code == 422
 
 
 def test_wrong_password_locks_account(client, monkeypatch):
     from app.config import settings
     monkeypatch.setattr(settings, "portal_max_failed_logins", 3)
-    Browser(client).post("/v1/signup/driver", {"email": "lock@example.com", "password": PW})
+    Browser(client).post("/v1/signup/driver", {"email": "lock@example.com", "password": PW, "home_state": "SC"})
     b = Browser(client)
     for _ in range(3):
         assert b.post("/v1/auth/login", {"email": "lock@example.com", "password": "wrong password!"}).status_code == 401
@@ -158,7 +158,7 @@ def test_wrong_password_locks_account(client, monkeypatch):
 def test_idle_session_expires(client, Session):
     Browser(client)
     b = Browser(client)
-    b.post("/v1/signup/driver", {"email": "idle@example.com", "password": PW})
+    b.post("/v1/signup/driver", {"email": "idle@example.com", "password": PW, "home_state": "SC"})
     assert b.get("/v1/me/balance").status_code == 200
     with Session() as db:
         db.execute(update(WebSession).values(last_seen_at=utcnow() - timedelta(minutes=31)))
@@ -168,7 +168,7 @@ def test_idle_session_expires(client, Session):
 
 def test_driver_can_turn_on_optional_mfa(client, clock):
     b = Browser(client)
-    b.post("/v1/signup/driver", {"email": "mfa@example.com", "password": PW})
+    b.post("/v1/signup/driver", {"email": "mfa@example.com", "password": PW, "home_state": "SC"})
     s = b.post("/v1/auth/mfa/setup").json()["secret"]
     assert b.get("/v1/auth/mfa/qr.svg").headers["content-type"].startswith("image/svg")
     assert b.post("/v1/auth/mfa/enable", {"code": "000000"}).status_code == 401
@@ -186,7 +186,7 @@ def test_driver_can_turn_on_optional_mfa(client, clock):
 
 
 def test_forgot_password_link(client, clock):
-    Browser(client).post("/v1/signup/driver", {"email": "f@example.com", "password": PW})
+    Browser(client).post("/v1/signup/driver", {"email": "f@example.com", "password": PW, "home_state": "SC"})
     b = Browser(client)
     assert b.post("/v1/auth/forgot", {"email": "f@example.com"}).status_code == 200
     assert b.post("/v1/auth/forgot", {"email": "missing@example.com"}).status_code == 200  # says nothing
@@ -203,7 +203,7 @@ def test_forgot_password_link(client, clock):
 
 def test_pair_device_by_code_and_track_health(client, clock):
     b = Browser(client)
-    b.post("/v1/signup/driver", {"email": "pair@example.com", "password": PW})
+    b.post("/v1/signup/driver", {"email": "pair@example.com", "password": PW, "home_state": "SC"})
     start = client.post("/v1/pairing", json={"hardware_id": "pi-serial-1", "software_version": "0.5.1"}).json()
     assert len(start["code"]) == 9 and start["code"][4] == "-"
     poll = lambda: client.post("/v1/pairing/poll", json={"poll_token": start["poll_token"]})  # noqa: E731
@@ -226,7 +226,7 @@ def test_pair_device_by_code_and_track_health(client, clock):
     assert b.send("PATCH", f"/v1/me/devices/{d['device_id']}", {"name": "Van"}).json()["name"] == "Van"
     # A second driver can't touch it; revoking stops the key.
     other = Browser(client)
-    other.post("/v1/signup/driver", {"email": "other@example.com", "password": PW})
+    other.post("/v1/signup/driver", {"email": "other@example.com", "password": PW, "home_state": "SC"})
     assert other.send("DELETE", f"/v1/me/devices/{d['device_id']}").status_code == 404
     b.c.cookies.clear()
     b2 = signin(client, clock, "pair@example.com")
@@ -238,7 +238,7 @@ def test_wrong_pairing_codes_are_rate_limited(client, monkeypatch):
     from app.config import settings
     monkeypatch.setattr(settings, "max_pair_failures_per_hour", 2)
     b = Browser(client)
-    b.post("/v1/signup/driver", {"email": "guess@example.com", "password": PW})
+    b.post("/v1/signup/driver", {"email": "guess@example.com", "password": PW, "home_state": "SC"})
     real = client.post("/v1/pairing", json={}).json()["code"]
     assert b.post("/v1/me/devices/pair", {"code": "AAAA-AAAA"}).status_code == 404
     assert b.post("/v1/me/devices/pair", {"code": "AAAA-AAAB"}).status_code == 404

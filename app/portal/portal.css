@@ -91,3 +91,7 @@ a.portal-choice .muted { margin: 0; }
 .switch { font-size: 13px; }
 .switch a { color: inherit; }
 .top a.brand { color: inherit; text-decoration: none; }
+
+.setup-code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 32px; letter-spacing: .12em; font-weight: 600; margin: 8px 0; }
+.camera-links { list-style: none; padding: 0; }
+.camera-links li { margin: 6px 0; }

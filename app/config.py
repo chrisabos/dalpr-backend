@@ -102,6 +102,15 @@ class Settings:
     reset_valid_hours: int = field(default_factory=lambda: _env_int("RESET_VALID_HOURS", 2))
     pairing_code_minutes: int = field(default_factory=lambda: _env_int("PAIRING_CODE_MINUTES", 15))
     max_pair_failures_per_hour: int = field(default_factory=lambda: _env_int("MAX_PAIR_FAILURES_PER_HOUR", 10))
+    # Phone-only camera setup (docs in accounts.py, "camera setup"): a camera on home Wi-Fi checks in, the
+    # portal links the driver to it, and the camera redeems a code the portal issued.
+    camera_checkin_minutes: int = field(default_factory=lambda: _env_int("CAMERA_CHECKIN_MINUTES", 30))
+    setup_link_minutes: int = field(default_factory=lambda: _env_int("SETUP_LINK_MINUTES", 15))
+    max_redeem_failures_per_hour: int = field(default_factory=lambda: _env_int("MAX_REDEEM_FAILURES_PER_HOUR", 20))
+    # US states where drivers may sign up, comma-separated (e.g. "SC"). Empty: any state where collection
+    # is allowed by the jurisdiction rules. Set it once the launch state is chosen.
+    launch_states: tuple = field(default_factory=lambda: tuple(
+        s.strip().upper() for s in os.environ.get("LAUNCH_STATES", "").split(",") if s.strip()))
 
     # Per-jurisdiction overrides, JSON. See app/jurisdiction.py for the schema.
     jurisdiction_rules: dict = field(
