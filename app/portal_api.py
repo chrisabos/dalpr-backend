@@ -689,11 +689,16 @@ def setup_link_verify(body: SetupTokenIn, user=Depends(contributor), db: Session
 
 
 @router.post("/v1/device/metrics")
-def device_metrics(body: metrics.MetricsIn, user=Depends(contributor), db: Session = Depends(get_db)):
+def device_metrics(body: metrics.MetricsIn, request: Request, user=Depends(contributor), db: Session = Depends(get_db)):
     """A paired camera's daily miles driven, hours online/moving/reading and plates read (totals only)."""
     device = getattr(user, "device", None)
-    if device is None:
+    if device is None and not request.headers.get("x-api-key"):
         raise HTTPException(403, "camera key required")
+    if device is None:
+        # A camera set up with `device register` carries its driver's key, not a camera key, so there is no
+        # camera to file the totals under. Not 401/403: cameras treat those as a bad key and stop uploading
+        # plates too. 409 makes them set metrics aside and retry later while sightings keep flowing.
+        raise HTTPException(409, "camera not paired: run `dalpr pair` to record this camera's miles and hours")
     return {"ok": True, "days": metrics.record(db, device.id, body.days)}
 
 
