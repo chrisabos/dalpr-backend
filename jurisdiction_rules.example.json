@@ -9,6 +9,5 @@
   },
   "ME": {"_comment": "State statute restricts ALPR use; no private collection", "allow_collection": false, "allow_sale": false, "retention_days": 0},
   "NH": {"_comment": "State statute restricts ALPR use; no private collection", "allow_collection": false, "allow_sale": false, "retention_days": 0},
-  "AR": {"_comment": "State statute restricts private ALPR use; no private collection", "allow_collection": false, "allow_sale": false, "retention_days": 0},
-  "GA": {"_comment": "Blocked pending counsel review; no private collection", "allow_collection": false, "allow_sale": false, "retention_days": 0}
+  "AR": {"_comment": "State statute restricts private ALPR use; no private collection", "allow_collection": false, "allow_sale": false, "retention_days": 0}
 }
