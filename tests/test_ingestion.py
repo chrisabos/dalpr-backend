@@ -46,12 +46,17 @@ def test_rejects_future_old_and_bad_coords(client):
     ("ME", 43.6591, -70.2568),   # Portland
     ("NH", 43.2081, -71.5376),   # Concord
     ("AR", 34.7465, -92.2896),   # Little Rock
-    ("GA", 33.7490, -84.3880),   # Atlanta
 ])
 def test_blocked_states_reject_collection(client, code, lat, lon):
     c, _ = make_contributor(client, "a@example.com")
     r = report(client, c, lat=lat, lon=lon)
     assert r["result"] == "rejected" and f"not permitted in {code}" in r["reason"]
+
+
+def test_georgia_collection_allowed(client):
+    c, _ = make_contributor(client, "a@example.com")
+    r = report(client, c, plate="GA1", lat=33.5124, lon=-82.0807)  # Grovetown, GA
+    assert r["result"] == "accepted"
 
 
 def test_border_buffer_around_blocked_state(client):

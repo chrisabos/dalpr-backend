@@ -132,6 +132,9 @@ use Stripe PaymentIntents for buyers and Stripe Connect Express + Transfers for 
 | buyer | `GET /v1/purchases/{id}` | the one delivered sighting (audited), with `photo_url` when a photo is kept |
 | buyer | `GET /v1/purchases/{id}/photo` | the vehicle photo for that sighting, to check the read (audited) |
 | contributor | `PUT /v1/sightings/{id}/photo` | raw `image/jpeg` body ≤ 300 KB for one of your own sightings |
+| camera key | `POST /v1/device/metrics` | daily totals: miles driven (meters), seconds online / moving / reading, plates confirmed / saved. Larger value per day is kept; no positions |
+| contributor | `GET /v1/me/metrics?days=30` | your cameras' miles and hours: last 7 days, all time, per day |
+| admin | `GET /v1/admin/contributors/{id}/metrics?days=30` | one driver's daily miles and hours (hourly pay), per camera |
 | agency | `GET /v1/agency/me` | agency name, state, alert settings (never the secret), tasking options |
 | agency | `GET /v1/taskings/{id}/photo` | photo of the latest alerted sighting, to confirm before acting (audited) |
 | admin | `/v1/admin/buyers…` | list, verify (approve a subset of declared purposes), reject, suspend |
@@ -263,7 +266,7 @@ requests). Server text is always placed with `textContent`. Photos are fetched a
 Plate normalised (`abc-123` → `ABC123`); time must be within the last 3 days and not in the future; valid
 coordinates; the state is worked out on the server from GPS (the device's own claim is ignored) using
 US Census state boundaries in `app/data/`; points outside US states are refused; collection is refused in states
-that forbid it (currently ME, NH, AR, GA) and within 2 km of their borders (`BLOCKED_BORDER_BUFFER_KM`); per-contributor hourly rate limit; idempotent on
+that forbid it (currently ME, NH, AR) and within 2 km of their borders (`BLOCKED_BORDER_BUFFER_KM`); per-contributor hourly rate limit; idempotent on
 `client_report_id`; same contributor + same plate within 10 min / 200 m is a duplicate (so you can't farm
 payouts by re-reporting); and sightings implying travel faster than `MAX_SPEED_KMH` between a contributor's reports are flagged,
 held out of sales, and queued for review (catches GPS spoofing).
@@ -283,7 +286,7 @@ held out of sales, and queued for review (catches GPS spoofing).
   unrefunded purchase of that exact sighting, with the purpose still approved and the account still verified;
   agencies only through their tasking. Every view is audited. Photos are deleted with their sighting by the
   retention purge (plus a sweep for any orphaned file), are never in the DB backups, are served `no-store`,
-  and blocked-state sightings (e.g. GA) never get one because the sighting is refused. Clients can't choose
+  and blocked-state sightings (e.g. ME) never get one because the sighting is refused. Clients can't choose
   the stored file name. Files live in the `photos` Docker volume (`PHOTO_DIR`).
 - **No faces in photos.** Devices blur faces before a photo is saved. The server checks again: every upload
   is decoded, run through the same YuNet face detector (`app/faces.py`), any face found is pixelated and
@@ -297,7 +300,7 @@ held out of sales, and queued for review (catches GPS spoofing).
   per-jurisdiction period. Ledger and audit survive.
 - **Per-jurisdiction rules.** `jurisdiction_rules.example.json` controls collection, sale, retention, and allowed
   purposes per state, and `@jurisdiction.register_check("TX")` adds custom code rules (e.g. require a warrant
-  number for law-enforcement requests). It blocks collection and sale in ME, NH, AR and GA by default. **Not legal advice: counsel must confirm every entry.**
+  number for law-enforcement requests). It blocks collection and sale in ME, NH and AR by default. **Not legal advice: counsel must confirm every entry.**
 - **Contributor privacy from buyers and vice versa.** Buyers never see contributor IDs; contributors never see
   buyers or purposes.
 

@@ -9,7 +9,7 @@ Rules (the same ones the sighting data follows, plus "latest only"):
   older sightings; a photo for an older sighting than one that already has a photo is refused.
 * Only the contributor who reported a sighting can attach its photo, and only while the sighting
   is sellable-in-principle (accepted or flagged, inside its jurisdiction's retention). Sightings
-  from blocked states (e.g. GA) are rejected at ingestion, so they never get a photo.
+  from blocked states (e.g. ME) are rejected at ingestion, so they never get a photo.
 * Buyers see a photo only through a completed purchase of that exact sighting, with the purchase's
   approved purpose still approved; police agencies only through their tasking's alert. Every view
   is in the audit log.

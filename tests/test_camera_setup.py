@@ -29,8 +29,9 @@ def checkin(client, hw="pi-serial-9", url="http://192.168.1.50/"):
 
 def test_signup_only_in_launch_states(client, monkeypatch):
     opts = client.get("/v1/signup/options").json()
-    assert "SC" in opts["driver_states"] and "GA" not in opts["driver_states"]  # GA blocks collection
-    r = Browser(client).post("/v1/signup/driver", {"email": "ga@example.com", "password": PW, "home_state": "GA"})
+    assert "SC" in opts["driver_states"] and "GA" in opts["driver_states"]
+    assert "ME" not in opts["driver_states"]  # ME blocks collection
+    r = Browser(client).post("/v1/signup/driver", {"email": "me@example.com", "password": PW, "home_state": "ME"})
     assert r.status_code == 422 and "isn't open" in r.text
     monkeypatch.setattr(settings, "launch_states", ("SC",))
     assert client.get("/v1/signup/options").json()["driver_states"] == ["SC"]
