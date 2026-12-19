@@ -42,7 +42,7 @@ services:
       ADMIN_API_KEY: ${ADMIN_API_KEY:?set in .env}
       RUN_JOBS: "1"
       PHOTO_DIR: /data/photos
-      PUBLIC_BASE_URL: https://${DOMAIN:-localhost}:8443   # for links in invite and password-reset emails
+      PUBLIC_BASE_URL: ${PUBLIC_URL:-https://localhost:8443}   # for links in invite and password-reset emails
     volumes:
       - photos:/data/photos
     networks:
