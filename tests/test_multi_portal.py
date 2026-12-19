@@ -142,3 +142,10 @@ def test_operator_links_existing_account_as_agency_admin(client, clock, Session)
     assert r.status_code == 201 and r.json()["invite_url"] is None
     b = signin(client, clock, "newchief@example.com")
     assert b.get("/v1/agency/users").status_code == 200
+
+
+def test_every_page_footer_names_the_operator(client):
+    for path in ("/", "/signin/", "/portal/", "/portal/driver/", "/portal/admin/"):
+        r = client.get(path)
+        assert r.status_code == 200, path
+        assert "Distributed ALPR, operated by Bos Projects LLC" in r.text, path
