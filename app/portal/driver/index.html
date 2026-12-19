@@ -38,18 +38,30 @@
 
     <section id="tab-devices" class="tab" hidden>
       <div class="card">
-        <h2>Pair a camera</h2>
-        <p class="muted">Turn the camera on with internet. When it isn't paired yet it shows an 8-character pairing code on its setup page. Type the code here. Codes expire after 15 minutes; restart the camera for a new one.</p>
-        <form id="pair-form" class="grid">
-          <label>Pairing code <input name="code" class="pair-code" required maxlength="10" placeholder="ABCD-EFGH" spellcheck="false" autocomplete="off" autocapitalize="characters"></label>
-          <label>Name (optional) <input name="name" maxlength="64" placeholder="e.g. Blue pickup"></label>
-          <div class="actions"><button type="submit">Pair</button></div>
-        </form>
+        <h2>Add a camera</h2>
+        <ol class="steps">
+          <li>Flash the dalpr image with Raspberry Pi Imager, with your home Wi-Fi in Imager's settings.</li>
+          <li>Plug the camera in near your home Wi-Fi and wait 2 minutes. The light blinks slowly while it waits to be paired.</li>
+          <li>With this phone on the same home Wi-Fi, tap <b>Add camera</b>, open the camera's setup page and type the code there.</li>
+        </ol>
+        <div class="actions"><button id="add-camera" type="button">Add camera</button></div>
+        <div id="setup-box" aria-live="polite"></div>
+        <details class="small">
+          <summary>Pairing from the command line</summary>
+          <p class="muted">If you set the camera up over SSH, run <code>dalpr pair</code> on it. It prints an 8-character code; type it here. Codes expire after 15 minutes.</p>
+          <form id="pair-form" class="grid">
+            <label>Pairing code <input name="code" class="pair-code" required maxlength="10" placeholder="ABCD-EFGH" spellcheck="false" autocomplete="off" autocapitalize="characters"></label>
+            <label>Name (optional) <input name="name" maxlength="64" placeholder="e.g. Blue pickup"></label>
+            <div class="actions"><button type="submit" class="secondary">Pair</button></div>
+          </form>
+        </details>
         <div id="pair-status"></div>
       </div>
       <div class="card">
         <div class="row"><h2>Your cameras</h2><button id="refresh-devices" type="button" class="secondary">Refresh</button></div>
+        <div id="link-status" aria-live="polite"></div>
         <div id="devices-body"></div>
+        <p class="muted small">To add or change the phone hotspot a camera uses on the road, tap <b>Hotspot</b> while the camera and this phone are both on your home Wi-Fi. To change your home Wi-Fi, reflash the camera's card and add it again; the old entry is replaced.</p>
       </div>
     </section>
 

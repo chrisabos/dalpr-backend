@@ -336,3 +336,56 @@ class PairingRequest(Base):
     claimed_name: Mapped[str | None] = mapped_column(String(64))
     claimed_at: Mapped[datetime | None] = mapped_column(DateTime)
     device_id: Mapped[str | None] = mapped_column(String(32))      # set once the device has its key
+
+
+# ---------------------------------------------------------------- phone-only camera setup
+
+class DriverHome(Base):
+    """The home state a driver gave at sign-up (sign-up is open only in launch states)."""
+    __tablename__ = "driver_homes"
+    user_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    state: Mapped[str] = mapped_column(String(8))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class SetupCode(Base):
+    """A pairing code the driver portal issued. The driver types it on the camera's setup page and the
+    camera redeems it for its own key (the reverse of PairingRequest, which a camera starts)."""
+    __tablename__ = "setup_codes"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    code: Mapped[str] = mapped_column(String(16), index=True)
+    contributor_id: Mapped[str] = mapped_column(String(32), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    expires_at: Mapped[datetime] = mapped_column(DateTime, index=True)
+    used_at: Mapped[datetime | None] = mapped_column(DateTime)
+    device_id: Mapped[str | None] = mapped_column(String(32))
+
+
+class CameraCheckin(Base):
+    """A camera on someone's home Wi-Fi saying where its setup page is. One row per camera, updated in
+    place. The portal shows it only to a driver calling from the same internet connection."""
+    __tablename__ = "camera_checkins"
+    hardware_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    public_ip: Mapped[str] = mapped_column(String(64), index=True)
+    lan_url: Mapped[str] = mapped_column(String(128))
+    software_version: Mapped[str | None] = mapped_column(String(32))
+    seen_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
+
+
+class CameraSetupLink(Base):
+    """A short-lived token that opens a paired camera's setup page (to change the hotspot). The portal
+    makes it for the camera's owner; the camera checks it with the server before showing the page."""
+    __tablename__ = "camera_setup_links"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    device_id: Mapped[str] = mapped_column(String(32), index=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    expires_at: Mapped[datetime] = mapped_column(DateTime)
+
+
+class RedeemFailure(Base):
+    """A wrong code typed on a camera's setup page, kept an hour for rate limiting by address."""
+    __tablename__ = "redeem_failures"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    public_ip: Mapped[str] = mapped_column(String(64), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)

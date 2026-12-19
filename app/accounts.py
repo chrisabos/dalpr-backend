@@ -431,3 +431,159 @@ def device_view(d: Device) -> dict:
             "last_state": d.last_jurisdiction,
             "uploads_today": d.uploads_24h if d.uploads_24h_day == utcnow().date().isoformat() else 0,
             "revoked": d.revoked_at is not None}
+
+
+# ---------------------------------------------------------------- camera setup from a phone
+#
+# A camera flashed with home Wi-Fi (set in Raspberry Pi Imager) boots online and checks in, saying
+# where its setup page is on the home network. A driver on the same home connection opens the
+# portal, gets a pairing code and a link to that page, and types the code there. The camera then
+# redeems the code for its own key. The phone never sees the key. Changing the hotspot later goes
+# through a short-lived setup link the portal makes for the camera's owner.
+
+def same_connection(a: str | None, b: str | None) -> bool:
+    """True when two callers come from the same home internet connection: the same IPv4 address
+    (behind the router's NAT) or the same IPv6 /64."""
+    import ipaddress
+    try:
+        x, y = ipaddress.ip_address(a or ""), ipaddress.ip_address(b or "")
+    except ValueError:
+        return False
+    if x.version != y.version:
+        return False
+    if x.version == 4:
+        return x == y
+    return ipaddress.ip_network(f"{x}/64", strict=False) == ipaddress.ip_network(f"{y}/64", strict=False)
+
+
+def check_lan_url(url: str) -> str:
+    """A camera's setup page must be plain http on a private address or a .local name, so the portal
+    never links a driver anywhere else."""
+    import ipaddress
+    from urllib.parse import urlsplit
+    u = urlsplit((url or "").strip())
+    host = u.hostname or ""
+    ok_host = host.endswith(".local")
+    if not ok_host:
+        try:
+            ip = ipaddress.ip_address(host)
+            ok_host = ip.version == 4 and ip.is_private and not ip.is_loopback
+        except ValueError:
+            ok_host = False
+    if u.scheme != "http" or not ok_host or u.path not in ("", "/") or u.query or u.fragment or u.username:
+        raise ServiceError(422, "bad_lan_url", "setup page must be http:// on a private address or a .local name")
+    try:
+        port = u.port
+    except ValueError:
+        raise ServiceError(422, "bad_lan_url", "bad port")
+    return f"http://{host}" + (f":{port}" if port and port != 80 else "") + "/"
+
+
+def camera_checkin(db: Session, hardware_id: str, public_ip: str, lan_url: str, software_version: str | None):
+    from .models import CameraCheckin
+    lan_url = check_lan_url(lan_url)
+    row = db.get(CameraCheckin, hardware_id)
+    if row is None:
+        row = CameraCheckin(hardware_id=hardware_id, public_ip=public_ip, lan_url=lan_url)
+        db.add(row)
+    row.public_ip, row.lan_url, row.software_version, row.seen_at = public_ip, lan_url, software_version, utcnow()
+    return row
+
+
+def nearby_cameras(db: Session, public_ip: str) -> list[dict]:
+    """Unpaired cameras that checked in recently from the caller's own internet connection."""
+    from .models import CameraCheckin
+    since = utcnow() - timedelta(minutes=settings.camera_checkin_minutes)
+    paired = {h for (h,) in db.execute(select(Device.hardware_id).where(Device.revoked_at.is_(None),
+                                                                         Device.hardware_id.is_not(None)))}
+    out = []
+    for c in db.execute(select(CameraCheckin).where(CameraCheckin.seen_at >= since)
+                        .order_by(CameraCheckin.seen_at.desc()).limit(500)).scalars():
+        if c.hardware_id in paired or not same_connection(c.public_ip, public_ip):
+            continue
+        out.append({"setup_url": c.lan_url, "seen_at": c.seen_at, "software_version": c.software_version,
+                    "camera": c.hardware_id[-6:]})
+    return out
+
+
+def issue_setup_code(db: Session, contributor: User) -> dict:
+    from .models import SetupCode
+    now = utcnow()
+    while True:
+        code = _new_code()
+        taken = db.execute(select(SetupCode.id).where(SetupCode.code == code, SetupCode.expires_at > now)).first()
+        clash = db.execute(select(PairingRequest.id).where(PairingRequest.code == code,
+                                                           PairingRequest.expires_at > now)).first()
+        if not taken and not clash:
+            break
+    row = SetupCode(code=code, contributor_id=contributor.id,
+                    expires_at=now + timedelta(minutes=settings.pairing_code_minutes))
+    db.add(row)
+    db.flush()
+    audit.record(db, action="device.setup_code", actor=contributor, target=row.id)
+    return {"code": f"{code[:4]}-{code[4:]}", "expires_at": row.expires_at}
+
+
+def redeem_setup_code(db: Session, code: str, hardware_id: str | None, software_version: str | None,
+                      name: str | None, public_ip: str) -> dict:
+    """The camera trades a portal-issued code for its own key. A camera this driver had paired before
+    with the same hardware (it was reflashed) is retired, so the portal doesn't list it twice."""
+    from .models import RedeemFailure, SetupCode
+    now = utcnow()
+    fails = db.scalar(select(func_count()).select_from(RedeemFailure).where(
+        RedeemFailure.public_ip == public_ip, RedeemFailure.created_at > now - timedelta(hours=1))) or 0
+    if fails >= settings.max_redeem_failures_per_hour:
+        raise ServiceError(429, "too_many_attempts", "too many wrong codes; wait an hour and try again")
+    row = db.execute(select(SetupCode).where(SetupCode.code == normalize_code(code), SetupCode.expires_at > now,
+                                             SetupCode.used_at.is_(None))).scalar_one_or_none()
+    if row is None:
+        db.add(RedeemFailure(public_ip=public_ip))
+        raise ServiceError(404, "bad_code", "that code isn't valid or has expired; get a new one in the driver portal")
+    owner = db.get(User, row.contributor_id)
+    if owner is None or not owner.active:
+        raise ServiceError(404, "bad_code", "that code isn't valid or has expired; get a new one in the driver portal")
+    retired = []
+    if hardware_id:
+        for old in db.execute(select(Device).where(Device.contributor_id == owner.id, Device.hardware_id == hardware_id,
+                                                   Device.revoked_at.is_(None))).scalars():
+            old.revoked_at = now
+            retired.append(old)
+    count = len(db.execute(select(Device.id).where(Device.contributor_id == owner.id)).all())
+    key = "alpr_dev_" + secrets.token_urlsafe(32)
+    default_name = retired[0].name if retired else f"Camera {count + 1}"
+    dev = Device(contributor_id=owner.id, hardware_id=hardware_id, software_version=software_version,
+                 name=(name or "").strip()[:64] or default_name, api_key_hash=_sha(key))
+    db.add(dev)
+    db.flush()
+    row.used_at, row.device_id = now, dev.id
+    for old in retired:
+        audit.record(db, action="device.retired", actor=owner, target=old.id, detail={"replaced_by": dev.id})
+    audit.record(db, action="device.paired", actor=owner, target=dev.id,
+                 detail={"hardware_id": hardware_id, "via": "setup_code"})
+    return {"status": "paired", "api_key": key, "device_id": dev.id, "device_name": dev.name}
+
+
+def make_setup_link(db: Session, device: Device) -> dict:
+    """A link that opens this paired camera's setup page for the next few minutes."""
+    from .models import CameraCheckin, CameraSetupLink
+    seen = db.get(CameraCheckin, device.hardware_id) if device.hardware_id else None
+    if seen is None or seen.seen_at < utcnow() - timedelta(minutes=settings.camera_checkin_minutes):
+        raise ServiceError(409, "camera_not_home", "the camera hasn't checked in from home Wi-Fi recently; "
+                           "turn it on near home Wi-Fi and try again in a minute")
+    token = secrets.token_urlsafe(24)
+    link = CameraSetupLink(device_id=device.id, token_hash=_sha(token),
+                           expires_at=utcnow() + timedelta(minutes=settings.setup_link_minutes))
+    db.add(link)
+    return {"url": f"{seen.lan_url}?t={quote(token)}", "expires_at": link.expires_at}
+
+
+def check_setup_link(db: Session, device: Device, token: str) -> bool:
+    from .models import CameraSetupLink
+    link = db.execute(select(CameraSetupLink).where(CameraSetupLink.token_hash == _sha(token or ""))
+                      ).scalar_one_or_none()
+    return link is not None and link.device_id == device.id and link.expires_at > utcnow()
+
+
+def func_count():
+    from sqlalchemy import func
+    return func.count()

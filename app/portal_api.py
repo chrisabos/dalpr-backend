@@ -20,7 +20,7 @@ from .auth import current_user, get_db, hash_key, new_api_key, require_role
 from .config import settings
 from .db import utcnow
 from .models import (
-    Account, AuditLog, BuyerProfile, BuyerStatus, Device, LedgerEntry, PairingRequest, Payout, PortalRole, Purchase,
+    Account, AuditLog, BuyerProfile, BuyerStatus, Device, DriverHome, LedgerEntry, PairingRequest, Payout, PortalRole, Purchase,
     PurchaseStatus, Role, Sighting, SuppressedPlate, Tasking, TaskingAlert, TaskingStatus, User,
 )
 
@@ -59,6 +59,7 @@ class DriverSignupIn(BaseModel):
     email: str = Field(max_length=320)
     password: str = Field(max_length=256)
     name: str | None = Field(default=None, max_length=128)
+    home_state: str = Field(min_length=2, max_length=2)
 
 
 class AgencySignupIn(BaseModel):
@@ -97,6 +98,23 @@ class PairStartIn(BaseModel):
 
 class PollIn(BaseModel):
     poll_token: str = Field(max_length=128)
+
+
+class CheckinIn(BaseModel):
+    hardware_id: str = Field(min_length=4, max_length=128)
+    setup_url: str = Field(max_length=128)
+    software_version: str | None = Field(default=None, max_length=32)
+
+
+class RedeemIn(BaseModel):
+    code: str = Field(max_length=16)
+    hardware_id: str | None = Field(default=None, max_length=128)
+    software_version: str | None = Field(default=None, max_length=32)
+    name: str | None = Field(default=None, max_length=64)
+
+
+class SetupTokenIn(BaseModel):
+    token: str = Field(max_length=128)
 
 
 class InviteIn(BaseModel):
@@ -270,8 +288,12 @@ def forgot(body: ForgotIn, request: Request, db: Session = Depends(get_db)):
 @router.post("/v1/signup/driver", status_code=201)
 def signup_driver(body: DriverSignupIn, request: Request, response: Response, db: Session = Depends(get_db)):
     _browser_only(request)
+    state = body.home_state.strip().upper()
+    if state not in _driver_states():
+        raise services.ServiceError(422, "state_not_open", "sign-up isn't open in your state yet")
     accounts.check_password_rules(body.password, body.email)
     user = _create_user(db, body.email, Role.contributor)
+    db.add(DriverHome(user_id=user.id, state=state))
     acct = accounts.create_account(db, email=body.email, role=PortalRole.driver, user_id=user.id, name=body.name,
                                    password=body.password)
     audit.record(db, action="contributor.signup", actor=user, target=user.id, detail={"via": "web", "account": acct.id})
@@ -297,10 +319,22 @@ def signup_agency(body: AgencySignupIn, request: Request, response: Response, db
     return _new_signin(db, response, body.email, body.password)
 
 
+US_STATES = ("AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY "
+             "NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY").split()
+
+
+def _driver_states() -> list[str]:
+    """States where drivers may sign up: the launch states if set, else wherever collection is allowed."""
+    from .jurisdiction import can_collect
+    base = list(settings.launch_states) or US_STATES
+    return [s for s in base if s in US_STATES and can_collect(s)]
+
+
 @router.get("/v1/signup/options")
 def signup_options():
     return {"agency_types": list(settings.law_enforcement_org_types),
-            "min_password_length": settings.portal_min_password_length}
+            "min_password_length": settings.portal_min_password_length,
+            "driver_states": _driver_states()}
 
 
 # ---------------------------------------------------------------- agency: people, API key, audit, usage
@@ -506,6 +540,34 @@ def revoke_device(device_id: str, user=Depends(contributor), db: Session = Depen
     return {"ok": True}
 
 
+def _caller_ip(request: Request) -> str:
+    # uvicorn runs with --proxy-headers behind Caddy, so this is the caller's own address.
+    return (request.client.host if request.client else "") or ""
+
+
+@router.get("/v1/me/devices/nearby")
+def nearby_cameras(request: Request, user=Depends(contributor), db: Session = Depends(get_db)):
+    """Unpaired cameras on the caller's home connection, with a link to each one's setup page."""
+    return {"cameras": accounts.nearby_cameras(db, _caller_ip(request))}
+
+
+@router.post("/v1/me/devices/setup-code", status_code=201)
+def new_setup_code(request: Request, user=Depends(contributor), db: Session = Depends(get_db)):
+    """A code to type on the camera's setup page. The camera redeems it for its own key."""
+    out = accounts.issue_setup_code(db, user)
+    out["cameras"] = accounts.nearby_cameras(db, _caller_ip(request))
+    return out
+
+
+@router.post("/v1/me/devices/{device_id}/setup-link")
+def device_setup_link(device_id: str, user=Depends(contributor), db: Session = Depends(get_db)):
+    """Open a paired camera's setup page (to change its hotspot) for a few minutes."""
+    d = _my_device(db, user, device_id)
+    out = accounts.make_setup_link(db, d)
+    audit.record(db, action="device.setup_link", actor=user, target=d.id)
+    return out
+
+
 @router.get("/v1/me/payouts")
 def my_payouts(user=Depends(contributor), db: Session = Depends(get_db)):
     rows = db.execute(select(Payout).where(Payout.contributor_id == user.id).order_by(Payout.created_at.desc())
@@ -529,6 +591,35 @@ def pairing_start(body: PairStartIn, db: Session = Depends(get_db)):
 @router.post("/v1/pairing/poll")
 def pairing_poll(body: PollIn, db: Session = Depends(get_db)):
     return accounts.poll_pairing(db, body.poll_token)
+
+
+@router.post("/v1/setup/checkin")
+def setup_checkin(body: CheckinIn, request: Request, db: Session = Depends(get_db)):
+    """A camera on home Wi-Fi says where its setup page is. No key needed: it may not have one yet."""
+    accounts.camera_checkin(db, body.hardware_id, _caller_ip(request), body.setup_url, body.software_version)
+    return {"ok": True, "checkin_seconds": 60}
+
+
+@router.post("/v1/pairing/redeem")
+def pairing_redeem(body: RedeemIn, request: Request, db: Session = Depends(get_db)):
+    """A camera trades the code the driver typed on its setup page for its own key."""
+    try:
+        return accounts.redeem_setup_code(db, body.code, body.hardware_id, body.software_version, body.name,
+                                          _caller_ip(request))
+    except services.ServiceError:
+        db.commit()  # keep the wrong-code count
+        raise
+
+
+@router.post("/v1/device/setup-link/verify")
+def setup_link_verify(body: SetupTokenIn, user=Depends(contributor), db: Session = Depends(get_db)):
+    """A paired camera checks a setup link before it opens its setup page."""
+    device = getattr(user, "device", None)
+    if device is None:
+        raise HTTPException(403, "camera key required")
+    if not accounts.check_setup_link(db, device, body.token):
+        raise HTTPException(404, "this setup link is wrong or has expired; open a new one from the driver portal")
+    return {"ok": True}
 
 
 # ---------------------------------------------------------------- operator console extras
