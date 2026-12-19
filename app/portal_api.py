@@ -805,6 +805,11 @@ def admin_accounts(role: str | None = None, _=Depends(admin), db: Session = Depe
     return out
 
 
+def _user_has_account(db: Session, user_id: str) -> bool:
+    return (db.execute(select(Account.id).where(Account.user_id == user_id)).first() is not None
+            or db.execute(select(AccountPortal.id).where(AccountPortal.user_id == user_id)).first() is not None)
+
+
 @router.post("/v1/admin/accounts/{account_id}/portals", status_code=201)
 def admin_link_portal(account_id: str, body: LinkPortalIn, actor=Depends(admin), db: Session = Depends(get_db)):
     """Let an account open one more portal with the same sign-in."""
@@ -820,10 +825,15 @@ def admin_link_portal(account_id: str, body: LinkPortalIn, actor=Depends(admin),
     else:
         if accounts.membership(acct, "driver") is not None:
             raise services.ServiceError(409, "portal_linked", "this account already opens the driver portal")
-        # A new driver record. Its email must be unique among users; when the account's email is already
-        # an agency's user record, the driver record gets a placeholder (the portal shows the account's).
-        taken = db.execute(select(User.id).where(User.email == acct.email)).first()
-        user = _create_user(db, f"driver+{acct.id}@accounts.invalid" if taken else acct.email, Role.contributor)
+        # A driver record with the account's email that no sign-in opens yet (for example one made by
+        # `python -m device register`) is theirs: link it, so they see the cameras and pay already on it.
+        existing = db.execute(select(User).where(User.email == acct.email)).scalar_one_or_none()
+        if existing is not None and existing.role == Role.contributor and not _user_has_account(db, existing.id):
+            accounts.link_portal(db, acct, PortalRole.driver, existing.id, actor=actor)
+            return accounts.account_view(acct)
+        # Otherwise a new driver record. Its email must be unique among users; when the account's email is
+        # already another user record, the driver record gets a placeholder (the portal shows the account's).
+        user = _create_user(db, f"driver+{acct.id}@accounts.invalid" if existing else acct.email, Role.contributor)
         audit.record(db, action="contributor.signup", actor=actor, target=user.id, detail={"via": "admin_link", "account": acct.id})
         accounts.link_portal(db, acct, PortalRole.driver, user.id, actor=actor)
     return accounts.account_view(acct)
