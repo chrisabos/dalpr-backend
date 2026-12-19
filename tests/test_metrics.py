@@ -55,6 +55,14 @@ def test_needs_a_camera_key(client):
     assert client.post("/v1/device/metrics", json={"days": []}).status_code == 401
 
 
+def test_registered_camera_key_is_told_to_pair_not_refused(client):
+    # A camera set up with `device register` has its driver's key. 401/403 would make it stop uploading
+    # plates too, so it gets 409 and keeps its sightings flowing.
+    key = client.post("/v1/contributors", json={"email": "old-style@example.com"}).json()["api_key"]
+    r = client.post("/v1/device/metrics", headers={"X-API-Key": key}, json={"days": []})
+    assert r.status_code == 409 and "dalpr pair" in r.json()["detail"]
+
+
 def test_staff_see_hours_and_moving_share_per_driver(client):
     _, dev = paired(client, "parked@example.com")
     send(client, dev, {"day": day(), "meters": 50, "online_s": 36000, "moving_s": 600})
