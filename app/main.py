@@ -37,6 +37,9 @@ async def lifespan(_: FastAPI):
 
 
 app = FastAPI(title="Crowdsourced ALPR backend", version="0.1.0", lifespan=lifespan)
+from .portal_api import agency_admin, router as portal_router  # noqa: E402
+
+app.include_router(portal_router)
 contributor = require_role(Role.contributor)
 buyer = require_role(Role.buyer)
 admin = require_role(Role.admin)
@@ -117,13 +120,15 @@ def signup_buyer(body: BuyerSignup, db: Session = Depends(get_db)):
 @app.post("/v1/sightings", response_model=list[SightingResult])
 def submit_sightings(body: SightingBatch, background: BackgroundTasks, user=Depends(contributor),
                      db: Session = Depends(get_db), session_factory=Depends(get_session_factory)):
-    out, alerted = [], False
+    out, alerted, kept = [], False, []
     for i, s in enumerate(body.sightings):
         result, row, reason = services.ingest_sighting(db, user, s.model_dump())
         if result in ("accepted",) and row is not None:
+            kept.append(row)
             alerted |= bool(taskings.match_sighting(db, row))
         # The response never reveals whether a sighting matched a police tasking.
         out.append(SightingResult(index=i, result=result, sighting_id=row.id if row else None, reason=reason))
+    _note_upload(getattr(user, "device", None), kept)
     if alerted:
         db.commit()  # alerts must be committed before the background delivery job reads them
         background.add_task(_deliver_alerts, session_factory)
@@ -142,6 +147,20 @@ async def upload_photo(sighting_id: str, request: Request, user=Depends(contribu
         if len(body) > settings.photo_max_bytes:
             raise HTTPException(413, f"photo larger than {settings.photo_max_bytes} bytes")
     return await run_in_threadpool(services.upload_photo, db, user, sighting_id, bytes(body))
+
+
+def _note_upload(device, kept) -> None:
+    """Device health for the driver portal: when it last uploaded, how much today, which state."""
+    if device is None:
+        return
+    now = utcnow()
+    device.last_upload_at = now
+    today = now.date().isoformat()
+    if device.uploads_24h_day != today:
+        device.uploads_24h_day, device.uploads_24h = today, 0
+    device.uploads_24h = (device.uploads_24h or 0) + len(kept)
+    if kept:
+        device.last_jurisdiction = kept[-1].jurisdiction
 
 
 def _jpeg(data: bytes) -> Response:
@@ -223,7 +242,7 @@ def agency_me(user=Depends(buyer)):
 
 
 @app.put("/v1/agency/alert-settings")
-def alert_settings(body: AlertSettingsIn, user=Depends(buyer), db: Session = Depends(get_db)):
+def alert_settings(body: AlertSettingsIn, user=Depends(agency_admin), db: Session = Depends(get_db)):
     return taskings.set_alert_settings(db, user, body.webhook_url, body.alert_email, body.rotate_secret)
 
 
@@ -277,7 +296,8 @@ def list_buyers(status: BuyerStatus | None = None, _=Depends(admin), db: Session
     q = select(BuyerProfile)
     if status:
         q = q.where(BuyerProfile.status == status)
-    return [{"user_id": b.user_id, "organization_name": b.organization_name, "organization_type": b.organization_type,
+    return [{"user_id": b.user_id, "email": b.user.email, "created_at": b.user.created_at,
+             "verified_at": b.verified_at, "notes": b.notes, "organization_name": b.organization_name, "organization_type": b.organization_type,
              "license_number": b.license_number, "jurisdiction": b.jurisdiction, "status": b.status.value,
              "declared_purposes": b.declared_purposes, "approved_purposes": b.approved_purposes}
             for b in db.execute(q).scalars()]

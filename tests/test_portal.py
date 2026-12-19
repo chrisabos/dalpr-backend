@@ -25,7 +25,7 @@ def test_agency_me(client):
     assert "stolen_vehicle" in me["tasking_options"]["reasons"]
     repo, _ = make_buyer(client, email="repo2@example.com")
     assert client.get("/v1/agency/me", headers=repo).status_code == 403
-    assert client.get("/v1/agency/me").status_code == 422
+    assert client.get("/v1/agency/me").status_code == 401
 
 
 def test_list_purchases_shows_only_own_and_no_location(client):
