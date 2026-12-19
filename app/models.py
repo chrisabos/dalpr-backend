@@ -275,6 +275,9 @@ class Account(Base):
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime)
 
     user: Mapped[User | None] = relationship()
+    # Portals linked after the first one (see AccountPortal). The first is role/user_id above.
+    extra_portals: Mapped[list["AccountPortal"]] = relationship(
+        back_populates="account", cascade="all, delete-orphan", order_by="AccountPortal.created_at")
 
 
 class WebSession(Base):
@@ -337,6 +340,21 @@ class PairingRequest(Base):
     claimed_at: Mapped[datetime | None] = mapped_column(DateTime)
     device_id: Mapped[str | None] = mapped_column(String(32))      # set once the device has its key
 
+
+class AccountPortal(Base):
+    """One more portal an account can open with the same sign-in. An account's first portal is its
+    own role/user_id; each row here links another (for example a driver who is also an officer, or
+    staff who also drive). A new table rather than new columns, because the schema has no migrations."""
+    __tablename__ = "account_portals"
+    __table_args__ = (UniqueConstraint("account_id", "role", name="uq_account_portal_role"),)
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    account_id: Mapped[str] = mapped_column(ForeignKey("portal_accounts.id"), index=True)
+    role: Mapped[PortalRole] = mapped_column(Enum(PortalRole))
+    user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id"), index=True)
+    created_by: Mapped[str | None] = mapped_column(String(32))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+    account: Mapped[Account] = relationship(back_populates="extra_portals")
 
 # ---------------------------------------------------------------- phone-only camera setup
 

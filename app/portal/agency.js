@@ -67,7 +67,8 @@
       $("pending-status").textContent = e.message;
       return;
     }
-    isAdmin = sess.account.role === "agency_admin";
+    const mine = (sess.account.portals || []).find((p) => p.portal === "agency");
+    isAdmin = (mine ? mine.role : sess.account.role) === "agency_admin";
     for (const b of document.querySelectorAll(".admin-only")) b.hidden = !isAdmin;
     $("view-pending").hidden = true;
     $("app").hidden = false;
@@ -289,11 +290,13 @@
           el("td", {}, !u.active ? "Turned off" : u.invite_pending ? "Invite sent" : "Active"),
           el("td", {}, u.mfa_enabled ? "On" : "Not set up"), el("td", {}, when(u.last_login_at)),
           el("td", { class: "row-actions" }, u.account_id === me ? el("span", { class: "muted" }, "You") : [
-            u.active ? P.action("Turn off", async () => {
-              if (!window.confirm(`Turn off ${u.email}? They're signed out at once.`)) return;
+            u.active ? P.action(u.other_portals ? "Remove" : "Turn off", async () => {
+              if (!window.confirm(u.other_portals
+                ? `Remove ${u.email} from your agency? Their sign-in keeps working for their other portal.`
+                : `Turn off ${u.email}? They're signed out at once.`)) return;
               await api("POST", `/v1/agency/users/${u.account_id}/deactivate`); loadPeople();
             }, "danger") : P.action("Turn on", async () => { await api("POST", `/v1/agency/users/${u.account_id}/reactivate`); loadPeople(); }, "secondary"),
-            P.action(u.invite_pending ? "New invite link" : "Reset sign-in", async () => {
+            u.other_portals ? null : P.action(u.invite_pending ? "New invite link" : "Reset sign-in", async () => {
               if (!u.invite_pending && !window.confirm(`Reset ${u.email}? They're signed out and must set a new password and authenticator.`)) return;
               const r = await api("POST", `/v1/agency/users/${u.account_id}/reset`, { clear_mfa: true });
               $("people-link").replaceChildren(P.secretBox(`Link for ${u.email}`, r.link, "We emailed it too. It works once."));
@@ -313,6 +316,14 @@
     const f = ev.target;
     try {
       const r = await api("POST", "/v1/agency/users", { email: f.email.value.trim(), name: f.name.value.trim() || null, role: f.role.value });
+      if (!r.invite_url) {
+        // They already had a sign-in (for example as a driver): it now opens your agency's portal too.
+        $("people-link").replaceChildren(el("p", { class: "notice" },
+          `${r.account.email} already has an account. It now opens your agency's portal too, and they'll set up an authenticator app at their next sign-in if they haven't.`));
+        f.reset();
+        loadPeople();
+        return;
+      }
       $("people-link").replaceChildren(P.secretBox(`Invite for ${r.account.email}`, r.invite_url,
         "We emailed this link. If it doesn't arrive, give it to them yourself. It works once and expires in 7 days."));
       f.reset();

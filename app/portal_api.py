@@ -20,7 +20,8 @@ from .auth import current_user, get_db, hash_key, new_api_key, require_role
 from .config import settings
 from .db import utcnow
 from .models import (
-    Account, AuditLog, BuyerProfile, BuyerStatus, Device, DriverHome, LedgerEntry, PairingRequest, Payout, PortalRole, Purchase,
+    Account, AccountPortal, AuditLog, BuyerProfile, BuyerStatus, Device, DriverHome, LedgerEntry, PairingRequest, Payout,
+    PortalRole, Purchase,
     PurchaseStatus, Role, Sighting, SuppressedPlate, Tasking, TaskingAlert, TaskingStatus, User,
 )
 
@@ -76,6 +77,12 @@ class NewAccountIn(BaseModel):
     email: str = Field(max_length=320)
     name: str | None = Field(default=None, max_length=128)
     role: str = "officer"
+
+
+class LinkPortalIn(BaseModel):
+    portal: str = Field(pattern="^(agency|driver|admin)$")
+    role: str | None = Field(default=None, description="agency_admin or officer, for the agency portal")
+    agency_id: str | None = Field(default=None, max_length=32, description="the agency's user id, for the agency portal")
 
 
 class ResetIn(BaseModel):
@@ -155,9 +162,10 @@ def signed_in_session(sess=Depends(portal_session)):
 
 
 def _org(db: Session, acct: Account) -> dict | None:
-    if acct.role not in accounts.AGENCY_ROLES or not acct.user_id:
+    agency = accounts.membership(acct, "agency")
+    if agency is None or not agency[1]:
         return None
-    bp = db.get(BuyerProfile, acct.user_id)
+    bp = db.get(BuyerProfile, agency[1])
     if bp is None:
         return None
     return {"organization_name": bp.organization_name, "jurisdiction": bp.jurisdiction, "status": bp.status.value,
@@ -343,7 +351,7 @@ def agency_admin(user=Depends(buyer)):
     """The agency's own API key, or an agency_admin's session. Officers can't manage the agency."""
     taskings.require_agency(user)
     acct = getattr(user, "portal_account", None)
-    if acct is not None and acct.role != PortalRole.agency_admin:
+    if acct is not None and getattr(user, "portal_role", acct.role) != PortalRole.agency_admin:
         raise HTTPException(403, "only an agency administrator can do this")
     return user
 
@@ -353,11 +361,25 @@ def agency_member(user=Depends(buyer)):
     return user
 
 
+def _agency_role(acct: Account, agency_id: str) -> PortalRole | None:
+    m = accounts.membership(acct, "agency")
+    return m[0] if m is not None and m[1] == agency_id else None
+
+
 def _agency_account(db: Session, agency: User, account_id: str) -> Account:
     acct = db.get(Account, account_id)
-    if acct is None or acct.user_id != agency.id:
+    if acct is None or _agency_role(acct, agency.id) is None:
         raise HTTPException(404, "user not found")
     return acct
+
+
+def _agency_view(acct: Account, agency_id: str) -> dict:
+    """An agency sees only its own part of a shared sign-in: its role there, never the other portals."""
+    v = accounts.account_view(acct)
+    v["role"] = _agency_role(acct, agency_id).value
+    v["mfa_required"] = True
+    v["other_portals"] = len(v.pop("portals")) > 1
+    return v
 
 
 def _not_self(user, acct: Account) -> None:
@@ -368,39 +390,71 @@ def _not_self(user, acct: Account) -> None:
 
 @router.get("/v1/agency/users")
 def agency_users(user=Depends(agency_admin), db: Session = Depends(get_db)):
-    rows = db.execute(select(Account).where(Account.user_id == user.id).order_by(Account.created_at)).scalars()
-    return [accounts.account_view(a) for a in rows]
+    linked = select(AccountPortal.account_id).where(AccountPortal.user_id == user.id)
+    rows = db.execute(select(Account).where((Account.user_id == user.id) | Account.id.in_(linked))
+                      .order_by(Account.created_at)).scalars()
+    return [_agency_view(a, user.id) for a in rows if _agency_role(a, user.id) is not None]
 
 
 @router.post("/v1/agency/users", status_code=201)
 def agency_add_user(body: NewAccountIn, user=Depends(agency_admin), db: Session = Depends(get_db)):
     if body.role not in ("officer", "agency_admin"):
         raise HTTPException(422, "role must be officer or agency_admin")
+    existing = db.execute(select(Account).where(Account.email == body.email.strip().lower())).scalar_one_or_none()
+    if existing is not None:
+        # Someone who already signs in (for example as a driver) joins the agency with the same sign-in.
+        if accounts.membership(existing, "agency") is not None:
+            raise services.ServiceError(409, "email_taken", "this person already belongs to an agency")
+        if not existing.active:
+            raise services.ServiceError(409, "account_off", "this account is turned off; contact support")
+        accounts.link_portal(db, existing, PortalRole(body.role), user.id, actor=user)
+        audit.record(db, action="agency.user_added", actor=user, target=existing.id,
+                     detail={"email": existing.email, "role": body.role, "linked_existing": True})
+        try:
+            from . import notify
+            notify.notifier.send_email(
+                to=existing.email, subject="You've been added to an agency portal",
+                body=("Your Distributed ALPR sign-in now also opens your agency's portal. Sign in as usual "
+                      f"and choose it: {settings.public_base_url}/signin/\n"))
+        except Exception:  # noqa: BLE001
+            pass
+        return {"account": _agency_view(existing, user.id), "invite_url": None, "linked_existing": True}
     acct = accounts.create_account(db, email=body.email, role=PortalRole(body.role), user_id=user.id, name=body.name,
                                    created_by=getattr(getattr(user, "portal_account", None), "id", None))
     audit.record(db, action="agency.user_added", actor=user, target=acct.id,
                  detail={"email": acct.email, "role": acct.role.value})
     url = accounts.issue_link(db, acct, "invite", actor=user)
-    return {"account": accounts.account_view(acct), "invite_url": url}
+    return {"account": _agency_view(acct, user.id), "invite_url": url}
 
 
 @router.post("/v1/agency/users/{account_id}/deactivate")
 def agency_deactivate(account_id: str, user=Depends(agency_admin), db: Session = Depends(get_db)):
     acct = _agency_account(db, user, account_id)
     _not_self(user, acct)
-    return _set_active(db, user, acct, False)
+    if len(accounts.memberships(acct)) > 1:
+        # Their sign-in opens other portals too: take away only this agency.
+        accounts.unlink_portal(db, acct, "agency", actor=user)
+        return {"account_id": acct.id, "removed": True}
+    _set_active(db, user, acct, False)
+    return _agency_view(acct, user.id)
 
 
 @router.post("/v1/agency/users/{account_id}/reactivate")
 def agency_reactivate(account_id: str, user=Depends(agency_admin), db: Session = Depends(get_db)):
-    return _set_active(db, user, _agency_account(db, user, account_id), True)
+    acct = _agency_account(db, user, account_id)
+    _set_active(db, user, acct, True)
+    return _agency_view(acct, user.id)
 
 
 @router.post("/v1/agency/users/{account_id}/reset")
 def agency_reset(account_id: str, body: ResetIn, user=Depends(agency_admin), db: Session = Depends(get_db)):
     acct = _agency_account(db, user, account_id)
     _not_self(user, acct)
-    return _reset(db, user, acct, body.clear_mfa)
+    if len(accounts.memberships(acct)) > 1:
+        raise services.ServiceError(409, "shared_signin", "this person's sign-in also opens another portal; they can "
+                                    "reset their own password from the sign-in page, or ask support")
+    r = _reset(db, user, acct, body.clear_mfa)
+    return {**r, "account": _agency_view(acct, user.id)}
 
 
 def _set_active(db: Session, actor, acct: Account, active: bool) -> dict:
@@ -492,7 +546,8 @@ def agency_usage(user=Depends(agency_member), db: Session = Depends(get_db)):
 
 @router.get("/v1/me/profile")
 def driver_profile(user=Depends(contributor)):
-    return {"email": user.email, "payout_account_set": bool(user.payout_account_ref),
+    acct = getattr(user, "portal_account", None)
+    return {"email": acct.email if acct is not None else user.email, "payout_account_set": bool(user.payout_account_ref),
             "min_payout_cents": settings.min_payout_cents, "earnings_hold_days": settings.earnings_hold_days,
             "payout_setup_url": None}  # becomes the Stripe onboarding link once payouts are live
 
@@ -692,7 +747,11 @@ def admin_invite_agency(user_id: str, body: InviteIn, actor=Depends(admin), db: 
     bp = db.get(BuyerProfile, user_id)
     if bp is None:
         raise HTTPException(404, "buyer not found")
-    email = body.email or bp.user.email
+    email = (body.email or bp.user.email).strip().lower()
+    existing = db.execute(select(Account).where(Account.email == email)).scalar_one_or_none()
+    if existing is not None:
+        accounts.link_portal(db, existing, PortalRole.agency_admin, user_id, actor=actor)
+        return {"account": accounts.account_view(existing), "invite_url": None, "linked_existing": True}
     acct = accounts.create_account(db, email=email, role=PortalRole.agency_admin, user_id=user_id, name=body.name,
                                    created_by=actor.id)
     url = accounts.issue_link(db, acct, "invite", actor=actor)
@@ -701,11 +760,50 @@ def admin_invite_agency(user_id: str, body: InviteIn, actor=Depends(admin), db: 
 
 @router.get("/v1/admin/accounts")
 def admin_accounts(role: str | None = None, _=Depends(admin), db: Session = Depends(get_db)):
-    q = select(Account, BuyerProfile.organization_name).join(
-        BuyerProfile, BuyerProfile.user_id == Account.user_id, isouter=True).order_by(Account.created_at.desc()).limit(2000)
+    q = select(Account).order_by(Account.created_at.desc()).limit(2000)
     if role:
-        q = q.where(Account.role == PortalRole(role))
-    return [{**accounts.account_view(a), "organization_name": org, "user_id": a.user_id} for a, org in db.execute(q)]
+        r = PortalRole(role)
+        q = q.where((Account.role == r) | Account.id.in_(select(AccountPortal.account_id).where(AccountPortal.role == r)))
+    rows = db.execute(q).scalars().all()
+    out = []
+    for a in rows:
+        org = _org(db, a)
+        out.append({**accounts.account_view(a), "organization_name": org["organization_name"] if org else None,
+                    "user_id": a.user_id})
+    return out
+
+
+@router.post("/v1/admin/accounts/{account_id}/portals", status_code=201)
+def admin_link_portal(account_id: str, body: LinkPortalIn, actor=Depends(admin), db: Session = Depends(get_db)):
+    """Let an account open one more portal with the same sign-in."""
+    acct = _any_account(db, account_id)
+    if body.portal == "admin":
+        accounts.link_portal(db, acct, PortalRole.staff, None, actor=actor)
+    elif body.portal == "agency":
+        if body.role not in ("officer", "agency_admin") or not body.agency_id:
+            raise HTTPException(422, "give role (officer or agency_admin) and agency_id")
+        if db.get(BuyerProfile, body.agency_id) is None:
+            raise HTTPException(404, "agency not found")
+        accounts.link_portal(db, acct, PortalRole(body.role), body.agency_id, actor=actor)
+    else:
+        if accounts.membership(acct, "driver") is not None:
+            raise services.ServiceError(409, "portal_linked", "this account already opens the driver portal")
+        # A new driver record. Its email must be unique among users; when the account's email is already
+        # an agency's user record, the driver record gets a placeholder (the portal shows the account's).
+        taken = db.execute(select(User.id).where(User.email == acct.email)).first()
+        user = _create_user(db, f"driver+{acct.id}@accounts.invalid" if taken else acct.email, Role.contributor)
+        audit.record(db, action="contributor.signup", actor=actor, target=user.id, detail={"via": "admin_link", "account": acct.id})
+        accounts.link_portal(db, acct, PortalRole.driver, user.id, actor=actor)
+    return accounts.account_view(acct)
+
+
+@router.delete("/v1/admin/accounts/{account_id}/portals/{portal}")
+def admin_unlink_portal(account_id: str, portal: str, actor=Depends(admin), db: Session = Depends(get_db)):
+    acct = _any_account(db, account_id)
+    if portal == "admin":
+        _not_self(actor, acct)
+    accounts.unlink_portal(db, acct, portal, actor=actor)
+    return accounts.account_view(acct)
 
 
 @router.post("/v1/admin/staff", status_code=201)

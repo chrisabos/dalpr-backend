@@ -182,6 +182,25 @@ with no build step. They call the same `/v1` endpoints as the API, so every chec
 | Driver portal | `/portal/driver/` | Contributors (drivers) |
 | Operator console | `/portal/admin/` | Your own staff |
 
+The public home page is at `/` and the shared sign-in page at `/signin/` (both in `app/site/`). The home page
+describes the product for agencies and drivers. `/signin/` opens the only portal an account is linked to, or
+lets the person choose when it's linked to more than one.
+
+### One account, several portals
+
+An account can open any mix of the agency portal, the driver portal and the operator console with one email,
+password and authenticator. Its first portal is `portal_accounts.role`/`user_id`; each extra one is a row in
+`account_portals`. A cookie session acts in the portal of the endpoint it calls: agency endpoints see the
+account's agency, driver endpoints its driver record, and admin endpoints its staff role. Signed-in pages show
+"Switch to" links for the account's other portals.
+
+- An agency administrator who adds an email that already has an account (for example a driver) links it to the
+  agency instead of sending an invite. Removing that person takes away only the agency; their other portals
+  keep working. Agencies can't reset the password of a shared sign-in.
+- In the operator console's Accounts tab, staff can add the driver portal or the console to any account, or
+  remove one portal from an account that has several (`POST`/`DELETE /v1/admin/accounts/{id}/portals`).
+- If any linked portal needs an authenticator app, the whole account does.
+
 ### Signing in
 
 One sign-in system serves all three (`app/accounts.py`, `app/portal_api.py`):

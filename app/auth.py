@@ -45,6 +45,10 @@ class _Admin:
 
 def current_user(request: Request, db: Session = Depends(get_db)):
     """Who is calling: an API key (devices, integrations, the admin key) or a portal session cookie."""
+    return _caller(request, db, None)
+
+
+def _caller(request: Request, db: Session, want: Role | None):
     x_api_key = request.headers.get("x-api-key")
     if x_api_key:
         return _user_for_key(x_api_key, request, db)
@@ -58,8 +62,10 @@ def current_user(request: Request, db: Session = Depends(get_db)):
         sent = request.headers.get("x-csrf-token", "")
         if not hmac.compare_digest(sent, sess.csrf_token):
             raise HTTPException(403, "missing or wrong CSRF token")
-    user = accounts.acting_user(db, sess.account)
+    user = accounts.acting_user(db, sess.account, want)
     if user is None:
+        if want is not None and accounts.acting_user(db, sess.account) is not None:
+            raise HTTPException(403, f"{want.value} role required")
         raise HTTPException(401, "this account is turned off")
     return user
 
@@ -87,7 +93,9 @@ def _user_for_key(x_api_key: str, request: Request, db: Session):
 
 
 def require_role(role: Role):
-    def dep(user=Depends(current_user)):
+    def dep(request: Request, db: Session = Depends(get_db)):
+        # A portal session acts in the portal this endpoint belongs to, when the account opens it.
+        user = _caller(request, db, role)
         if user.role != role:
             raise HTTPException(403, f"{role.value} role required")
         return user

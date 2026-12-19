@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="description" content="Distributed ALPR: plate sightings from volunteer drivers' dash cameras, for verified police agencies, with every search logged.">
+<title>Distributed ALPR</title>
+<link rel="stylesheet" href="/site.css">
+</head>
+<body>
+<header class="site-top">
+  <a class="logo" href="/">Distributed ALPR</a>
+  <nav class="site-nav" aria-label="Sections">
+    <a href="#how">How it works</a>
+    <a href="#agencies">Agencies</a>
+    <a href="#drivers">Drivers</a>
+    <a href="#safeguards">Safeguards</a>
+    <a class="btn small" href="/signin/">Sign in</a>
+  </nav>
+</header>
+
+<main>
+  <section class="hero">
+    <div class="wrap">
+      <p class="eyebrow">License plate recognition, run by the community</p>
+      <h1>Plate sightings from everyday drivers, for the police agencies that serve them.</h1>
+      <p class="lead">Volunteers build a small dash camera that reads license plates as they drive. Verified police
+        agencies use those sightings to find stolen cars and vehicles tied to active cases. Drivers are paid when
+        their sightings are used, and every search is logged.</p>
+      <div class="cta">
+        <a class="btn" href="/portal/#signup">Request agency access</a>
+        <a class="btn ghost" href="/portal/driver/#signup">Become a driver</a>
+      </div>
+    </div>
+  </section>
+
+  <section id="how" class="band">
+    <div class="wrap">
+      <h2>How it works</h2>
+      <ol class="steps3">
+        <li><h3>Drivers build a camera</h3>
+          <p>A Raspberry Pi, a camera module and a GPS receiver in a 3D-printed case on the dashboard. It reads plates
+            on the device and blurs faces before a photo is saved.</p></li>
+        <li><h3>Sightings are uploaded</h3>
+          <p>Each sighting is a plate, a time and a location, with a photo for review. Sightings are kept for a
+            limited time and then deleted automatically.</p></li>
+        <li><h3>Agencies search and get alerts</h3>
+          <p>A verified agency adds plates to a hotlist for alerts, or looks up a plate's most recent sighting. Each
+            search needs a reason and a case number, and the driver behind the sighting is paid.</p></li>
+      </ol>
+    </div>
+  </section>
+
+  <section id="agencies" class="split">
+    <div class="wrap two">
+      <div>
+        <h2>For police agencies</h2>
+        <p>Distributed ALPR is sold only to law-enforcement agencies. We verify every agency before it can see any
+          data, using its ORI number and a call to a published phone number.</p>
+        <ul class="ticks">
+          <li>Hotlist alerts when a listed plate is seen</li>
+          <li>Plate lookups that return the latest sighting, not a travel history</li>
+          <li>Separate sign-in for each officer, with an authenticator app</li>
+          <li>An audit log you can export for your own records and oversight</li>
+          <li>Billed to the agency by invoice, with no card payments per search</li>
+        </ul>
+        <a class="btn" href="/portal/#signup">Request access for your agency</a>
+      </div>
+      <div id="drivers">
+        <h2>For drivers</h2>
+        <p>Build your own camera from off-the-shelf parts with our open build guide, then pair it to your account
+          from your phone. We don't sell kits or finished cameras yet; every camera is built by its driver.</p>
+        <ul class="ticks">
+          <li>Earn a share each time an agency uses one of your sightings</li>
+          <li>See your cameras, uploads and earnings in the driver portal</li>
+          <li>Payouts to your bank account once you reach the minimum</li>
+          <li>Software updates install automatically and are signed</li>
+        </ul>
+        <p class="muted">We're opening state by state, starting where the law clearly allows it. Sign-up is only
+          available in states we've launched in.</p>
+        <a class="btn ghost" href="/portal/driver/#signup">Create a driver account</a>
+      </div>
+    </div>
+  </section>
+
+  <section id="safeguards" class="band">
+    <div class="wrap">
+      <h2>Safeguards</h2>
+      <div class="grid3">
+        <div><h3>Police only</h3><p>No sales to the public, private investigators or data brokers.</p></div>
+        <div><h3>Every search logged</h3><p>Each lookup records who searched, why and for which case, in a log
+          that shows if any entry is changed or removed.</p></div>
+        <div><h3>Short retention</h3><p>Sightings are deleted automatically after a set period. Agencies get the
+          latest sighting of a plate, never a history of where a car has been.</p></div>
+        <div><h3>Faces blurred twice</h3><p>The camera blurs faces before saving a photo, and the server checks and
+          blurs again before storing it.</p></div>
+        <div><h3>State rules built in</h3><p>Cameras stop uploading in states where collection isn't allowed, and
+          plates can be suppressed on request.</p></div>
+        <div><h3>Open source</h3><p>The camera software and this service are published under the AGPL, so anyone
+          can check what they do.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="signin-band">
+    <div class="wrap center">
+      <h2>One sign-in for everything</h2>
+      <p>Officers, agency administrators and drivers all sign in in the same place. If your account is linked to
+        more than one portal, you choose which to open.</p>
+      <a class="btn" href="/signin/">Sign in</a>
+    </div>
+  </section>
+</main>
+
+<footer class="site-foot">
+  <div class="wrap">
+    <span>Distributed ALPR</span>
+    <span><a href="https://github.com/chrisabos/dalpr-device">Camera software and build guide</a> ·
+      <a href="https://github.com/chrisabos/dalpr-backend">Service source code</a> ·
+      <a href="/signin/">Sign in</a></span>
+  </div>
+</footer>
+</body>
+</html>
