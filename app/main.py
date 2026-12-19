@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -112,7 +113,8 @@ app.mount("/portal", StaticFiles(directory=_PORTAL_DIR, html=True), name="portal
 
 @app.get("/health")
 def health():
-    return {"ok": True}
+    # "staging" lets deploy/redeploy.sh confirm that the production URL really reaches production.
+    return {"ok": True, "staging": os.environ.get("DALPR_STAGING") == "1"}
 
 
 # ---------------------------------------------------------------- signup

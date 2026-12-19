@@ -37,7 +37,10 @@ services:
       # Plate photos (one per plate, deleted with their sighting by the retention purge).
       # Not in the nightly pg_dump backup on purpose: a photo should never outlive retention.
       - photos:/data/photos
-    # Not published either: Caddy proxies to it.
+    # Not published either: Caddy proxies to it, by the name prod-api (see Caddyfile).
+    networks:
+      default:
+        aliases: [prod-api]
 
   caddy:
     image: caddy:2
