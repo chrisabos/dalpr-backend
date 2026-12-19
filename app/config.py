@@ -87,6 +87,31 @@ class Settings:
     alert_max_attempts: int = field(default_factory=lambda: _env_int("ALERT_MAX_ATTEMPTS", 5))
     allow_insecure_webhooks: bool = field(default_factory=lambda: os.environ.get("ALLOW_INSECURE_WEBHOOKS") == "1")
 
+    # --- Web portals (app/accounts.py) ---
+    # Where people reach the portals, for links in invite and reset emails, e.g. https://app.example.com
+    public_base_url: str = field(default_factory=lambda: os.environ.get("PUBLIC_BASE_URL", "").rstrip("/"))
+    portal_session_hours: int = field(default_factory=lambda: _env_int("PORTAL_SESSION_HOURS", 12))
+    # Signed out after this long with no activity (CJIS 5.5.5 asks for a session lock at 30 minutes).
+    portal_idle_minutes: int = field(default_factory=lambda: _env_int("PORTAL_IDLE_MINUTES", 30))
+    # Roles that must use an authenticator app. Drivers may turn it on but don't have to.
+    portal_mfa_roles: tuple = ("staff", "agency_admin", "officer")
+    portal_max_failed_logins: int = field(default_factory=lambda: _env_int("PORTAL_MAX_FAILED_LOGINS", 10))
+    portal_lockout_minutes: int = field(default_factory=lambda: _env_int("PORTAL_LOCKOUT_MINUTES", 15))
+    portal_min_password_length: int = 12
+    invite_valid_days: int = field(default_factory=lambda: _env_int("INVITE_VALID_DAYS", 7))
+    reset_valid_hours: int = field(default_factory=lambda: _env_int("RESET_VALID_HOURS", 2))
+    pairing_code_minutes: int = field(default_factory=lambda: _env_int("PAIRING_CODE_MINUTES", 15))
+    max_pair_failures_per_hour: int = field(default_factory=lambda: _env_int("MAX_PAIR_FAILURES_PER_HOUR", 10))
+    # Phone-only camera setup (docs in accounts.py, "camera setup"): a camera on home Wi-Fi checks in, the
+    # portal links the driver to it, and the camera redeems a code the portal issued.
+    camera_checkin_minutes: int = field(default_factory=lambda: _env_int("CAMERA_CHECKIN_MINUTES", 30))
+    setup_link_minutes: int = field(default_factory=lambda: _env_int("SETUP_LINK_MINUTES", 15))
+    max_redeem_failures_per_hour: int = field(default_factory=lambda: _env_int("MAX_REDEEM_FAILURES_PER_HOUR", 20))
+    # US states where drivers may sign up, comma-separated (e.g. "SC"). Empty: any state where collection
+    # is allowed by the jurisdiction rules. Set it once the launch state is chosen.
+    launch_states: tuple = field(default_factory=lambda: tuple(
+        s.strip().upper() for s in os.environ.get("LAUNCH_STATES", "").split(",") if s.strip()))
+
     # Per-jurisdiction overrides, JSON. See app/jurisdiction.py for the schema.
     jurisdiction_rules: dict = field(
         default_factory=lambda: json.loads(os.environ.get("JURISDICTION_RULES_JSON", "{}"))
@@ -112,6 +137,11 @@ class Settings:
             problems.append("the photo face detector can't load (opencv-python-headless and app/data/face_detection_yunet_2023mar.onnx)")
         if problems:
             raise RuntimeError("unsafe production config: " + "; ".join(problems))
+
+    @property
+    def cookie_secure(self) -> bool:
+        # Production and staging are https-only; plain-http local development needs a non-Secure cookie.
+        return self.app_env == "production"
 
     @property
     def effective_lookback_days(self) -> int:

@@ -12,7 +12,7 @@ Stack: Python 3.11+, FastAPI, SQLAlchemy 2. SQLite by default; set `DATABASE_URL
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 ADMIN_API_KEY=change-me .venv/bin/uvicorn app.main:app --reload
 # interactive API docs: http://localhost:8000/docs
-.venv/bin/python -m pytest -q          # 73 tests
+.venv/bin/python -m pytest -q          # 97 tests
 .venv/bin/python -m app.cli purge            # retention purge (daily)
 .venv/bin/python -m app.cli deliver-alerts   # retry pending police alerts (every minute)
 .venv/bin/python -m app.cli expire-taskings  # mark expired taskings (hourly)
@@ -132,6 +132,9 @@ use Stripe PaymentIntents for buyers and Stripe Connect Express + Transfers for 
 | buyer | `GET /v1/purchases/{id}` | the one delivered sighting (audited), with `photo_url` when a photo is kept |
 | buyer | `GET /v1/purchases/{id}/photo` | the vehicle photo for that sighting, to check the read (audited) |
 | contributor | `PUT /v1/sightings/{id}/photo` | raw `image/jpeg` body ≤ 300 KB for one of your own sightings |
+| camera key | `POST /v1/device/metrics` | daily totals: miles driven (meters), seconds online / moving / reading, plates confirmed / saved. Larger value per day is kept; no positions |
+| contributor | `GET /v1/me/metrics?days=30` | your cameras' miles and hours: last 7 days, all time, per day |
+| admin | `GET /v1/admin/contributors/{id}/metrics?days=30` | one driver's daily miles and hours (hourly pay), per camera |
 | agency | `GET /v1/agency/me` | agency name, state, alert settings (never the secret), tasking options |
 | agency | `GET /v1/taskings/{id}/photo` | photo of the latest alerted sighting, to confirm before acting (audited) |
 | admin | `/v1/admin/buyers…` | list, verify (approve a subset of declared purposes), reject, suspend |
@@ -171,23 +174,93 @@ A police department can ask to be alerted the next time a plate is sighted.
 - **Audit:** created, denied, viewed, cancelled, expired, matched, match skipped (with why), delivered, failed,
   bonus paid.
 
-## Agency web portal
+## Web portals
 
-Police agencies can use a browser instead of the API: **`https://<your-server>/portal/`**. It is served by the
-API itself (no separate deploy) and is plain HTML/CSS/JS in `app/portal/` with no build step.
+Three browser portals are served by the API itself (no separate deploy), as plain HTML/CSS/JS in `app/portal/`
+with no build step. They call the same `/v1` endpoints as the API, so every check and audit record is the same.
 
-- **Sign in** with the agency's API key (the one returned by `POST /v1/buyers`). The key is kept in
-  `sessionStorage`, so it is gone when the tab closes; nothing is stored on the server beyond the usual audit log.
-  Only verified law-enforcement buyers get in.
-- **Hotlist:** add a plate (reason, source, case number, 7-30 days), list active or ended entries, open one to
-  see the latest alerted sighting with a map link and its photo, and remove it.
-- **Plate lookup:** free yes/no availability check, then buy the single latest sighting under a case number.
-- **Lookups history:** past purchases; open one to see the sighting and photo.
-- **Alert settings:** webhook URL and alert email; issue a new webhook secret (shown once).
+| Portal | Address | Who |
+|---|---|---|
+| Agency portal | `/portal/` | Police agency administrators and officers |
+| Driver portal | `/portal/driver/` | Contributors (drivers) |
+| Operator console | `/portal/admin/` | Your own staff |
 
-The portal only calls the same `/v1` endpoints as the API, so every check and audit record is the same. Its pages
-are sent with a strict Content-Security-Policy (own scripts only, no framing, no third-party requests), and
-photos are fetched with the API key and shown from memory, never cached by the browser.
+The public home page is at `/` and the shared sign-in page at `/signin/` (both in `app/site/`). The home page
+describes the product for agencies and drivers. `/signin/` opens the only portal an account is linked to, or
+lets the person choose when it's linked to more than one.
+
+### One account, several portals
+
+An account can open any mix of the agency portal, the driver portal and the operator console with one email,
+password and authenticator. Its first portal is `portal_accounts.role`/`user_id`; each extra one is a row in
+`account_portals`. A cookie session acts in the portal of the endpoint it calls: agency endpoints see the
+account's agency, driver endpoints its driver record, and admin endpoints its staff role. Signed-in pages show
+"Switch to" links for the account's other portals.
+
+- An agency administrator who adds an email that already has an account (for example a driver) links it to the
+  agency instead of sending an invite. Removing that person takes away only the agency; their other portals
+  keep working. Agencies can't reset the password of a shared sign-in.
+- In the operator console's Accounts tab, staff can add the driver portal or the console to any account, or
+  remove one portal from an account that has several (`POST`/`DELETE /v1/admin/accounts/{id}/portals`).
+- If any linked portal needs an authenticator app, the whole account does.
+
+### Signing in
+
+One sign-in system serves all three (`app/accounts.py`, `app/portal_api.py`):
+
+- Email and password (scrypt, 12+ characters), then a 6-digit code from an authenticator app (TOTP). The code
+  is **required** for staff, agency administrators and officers, and optional for drivers.
+- The browser gets an HttpOnly, SameSite=Strict session cookie (Secure in production). Only a hash of it is
+  stored. Changing requests must also send the session's CSRF token. Sessions end after 30 minutes idle
+  (`PORTAL_IDLE_MINUTES`) or 12 hours (`PORTAL_SESSION_HOURS`). 10 wrong passwords or codes lock an account for
+  15 minutes.
+- New people get a one-time invite link (7 days) to set their password; "Forgot password" emails a 2-hour reset
+  link. An administrator's "Reset sign-in" also clears the authenticator, for a lost phone. Links carry their token
+  after `#`, so it never reaches a server log. Set `PUBLIC_BASE_URL` (the compose files do) so emailed links are
+  complete. **Email sending is still a stub** (`app/notify.py`): until it's wired up, the person who creates an
+  invite or reset sees the link and can pass it on.
+- API keys still work for devices and agency integrations, exactly as before.
+
+**First staff login:** on the server, run
+`docker compose exec api python -m app.cli create-staff you@example.com "Your Name"` and open the printed link.
+
+### Agency portal
+
+- **Request access:** an agency signs up (name, type, ORI, state, its first administrator). Nothing works until
+  staff verify it in the operator console.
+- **Hotlist, plate lookup, lookups history:** as before; every lookup needs a purpose and a case number.
+- **Usage and billing:** lookups, refunds and hotlist alerts by month. Invoices appear once billing is connected.
+- **People** (administrators): invite officers or administrators, turn people off (signs them out at once), reset
+  sign-in, and issue an API key for the agency's own systems.
+- **Alert settings** (administrators): webhook URL, alert email, new webhook secret (shown once).
+- **Audit export** (administrators): CSV of everything the agency did, with who did it, the purpose and case.
+- Every audit entry made from a portal session names the person (`by_email`), not just the agency.
+
+### Driver portal
+
+- **Sign up** with email and password.
+- **Cameras:** pair a camera by typing the 8-character code it shows, name it, remove it. Each camera gets its own
+  API key, so removing one doesn't affect the others. Shows each camera's status, last upload, plates today, last
+  state and software version.
+- **Earnings** (amounts and dates only) and **Payouts** (cash out once over the minimum; bank setup through
+  Stripe goes here once payouts are live).
+
+Pairing, for device software: the camera calls `POST /v1/pairing {"hardware_id", "software_version"}` and gets a
+`code` to show its owner and a `poll_token`. It then calls `POST /v1/pairing/poll {"poll_token"}` every few
+seconds; once the driver has entered the code, the answer is `{"status": "paired", "api_key": ...}` (handed out
+once). Codes last 15 minutes. Cameras should send `X-Device-Version` with their uploads.
+
+### Operator console
+
+Overview counts; agency verification queue (verify with a note on how you checked, reject, suspend, invite the
+agency's first administrator); flagged sightings with photos (accept or reject); suppressed plates; lookups search
+and refunds; drivers with cameras, balances and last-seen; finance totals and ledger check; the audit log with a
+chain check; and portal accounts (add staff, turn off, reset sign-in).
+
+### Page security
+
+Pages are sent with a strict Content-Security-Policy (own scripts only, no inline code, no framing, no third-party
+requests). Server text is always placed with `textContent`. Photos are fetched and shown from memory, never cached.
 
 ## Ingestion checks
 Plate normalised (`abc-123` → `ABC123`); time must be within the last 3 days and not in the future; valid
@@ -239,8 +312,7 @@ held out of sales, and queued for review (catches GPS spoofing).
    short-lived signed URLs, and add face/other-plate blurring if counsel wants it.
 4. Alembic migrations (today tables are created on startup, so a schema change needs a manual migration), a
    separate Postgres role for the app so even the app can't drop the append-only triggers, and an advisory lock for audit appends under load.
-5. The contributor mobile app. Agency portal sign-in is API-key only; per-officer accounts and SSO would
-   need user management on the agency side.
+5. The contributor mobile app. Single sign-on (SAML/OIDC) for agencies that want it, and passkeys.
 6. Counsel review of the rules file, terms of service, and the buyer agreement.
 
 ## License

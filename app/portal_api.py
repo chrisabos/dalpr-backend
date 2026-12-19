@@ -1,0 +1,872 @@
+"""API for the web portals: sign-in, sign-up, agency user management, driver devices and pairing,
+and the operator console's extra views. The portals' pages live in app/portal/."""
+from __future__ import annotations
+
+import csv
+import io
+import json
+import secrets
+from collections import defaultdict
+from datetime import timedelta
+
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from pydantic import BaseModel, Field
+from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from . import accounts, audit, metrics, services, taskings
+from .auth import current_user, get_db, hash_key, new_api_key, require_role
+from .config import settings
+from .db import utcnow
+from .models import (
+    Account, AccountPortal, AuditLog, BuyerProfile, BuyerStatus, Device, DriverHome, LedgerEntry, PairingRequest, Payout,
+    PortalRole, Purchase,
+    PurchaseStatus, Role, Sighting, SuppressedPlate, Tasking, TaskingAlert, TaskingStatus, User,
+)
+
+router = APIRouter()
+buyer = require_role(Role.buyer)
+contributor = require_role(Role.contributor)
+admin = require_role(Role.admin)
+
+
+# ---------------------------------------------------------------- request bodies
+
+class LoginIn(BaseModel):
+    email: str = Field(max_length=320)
+    password: str = Field(max_length=256)
+
+
+class CodeIn(BaseModel):
+    code: str = Field(max_length=16)
+
+
+class PasswordChangeIn(BaseModel):
+    current_password: str = Field(max_length=256)
+    new_password: str = Field(max_length=256)
+
+
+class AcceptIn(BaseModel):
+    token: str = Field(max_length=128)
+    password: str = Field(max_length=256)
+
+
+class ForgotIn(BaseModel):
+    email: str = Field(max_length=320)
+
+
+class DriverSignupIn(BaseModel):
+    email: str = Field(max_length=320)
+    password: str = Field(max_length=256)
+    name: str | None = Field(default=None, max_length=128)
+    home_state: str = Field(min_length=2, max_length=2)
+
+
+class AgencySignupIn(BaseModel):
+    organization_name: str = Field(min_length=2, max_length=256)
+    organization_type: str = Field(max_length=64)
+    ori: str = Field(min_length=3, max_length=32, description="The agency's ORI number")
+    jurisdiction: str = Field(min_length=2, max_length=2)
+    name: str = Field(min_length=2, max_length=128)
+    email: str = Field(max_length=320)
+    password: str = Field(max_length=256)
+
+
+class NewAccountIn(BaseModel):
+    email: str = Field(max_length=320)
+    name: str | None = Field(default=None, max_length=128)
+    role: str = "officer"
+
+
+class LinkPortalIn(BaseModel):
+    portal: str = Field(pattern="^(agency|driver|admin)$")
+    role: str | None = Field(default=None, description="agency_admin or officer, for the agency portal")
+    agency_id: str | None = Field(default=None, max_length=32, description="the agency's user id, for the agency portal")
+
+
+class ResetIn(BaseModel):
+    clear_mfa: bool = True
+
+
+class PairIn(BaseModel):
+    code: str = Field(max_length=16)
+    name: str | None = Field(default=None, max_length=64)
+
+
+class RenameIn(BaseModel):
+    name: str = Field(min_length=1, max_length=64)
+
+
+class PairStartIn(BaseModel):
+    hardware_id: str | None = Field(default=None, max_length=128)
+    software_version: str | None = Field(default=None, max_length=32)
+
+
+class PollIn(BaseModel):
+    poll_token: str = Field(max_length=128)
+
+
+class CheckinIn(BaseModel):
+    hardware_id: str = Field(min_length=4, max_length=128)
+    setup_url: str = Field(max_length=128)
+    software_version: str | None = Field(default=None, max_length=32)
+
+
+class RedeemIn(BaseModel):
+    code: str = Field(max_length=16)
+    hardware_id: str | None = Field(default=None, max_length=128)
+    software_version: str | None = Field(default=None, max_length=32)
+    name: str | None = Field(default=None, max_length=64)
+
+
+class SetupTokenIn(BaseModel):
+    token: str = Field(max_length=128)
+
+
+class InviteIn(BaseModel):
+    email: str | None = Field(default=None, max_length=320)
+    name: str | None = Field(default=None, max_length=128)
+
+
+# ---------------------------------------------------------------- helpers
+
+def _browser_only(request: Request) -> None:
+    """Sign-in requests made before there is a session must carry a custom header. A cross-site page
+    can't add one without a CORS preflight, which this API never grants, so another site can't sign a
+    visitor into an account of its choosing."""
+    if request.headers.get("x-requested-with") != "dalpr-portal":
+        raise HTTPException(400, "send X-Requested-With: dalpr-portal")
+
+
+def _set_cookie(response: Response, token: str) -> None:
+    response.set_cookie(accounts.COOKIE, token, httponly=True, secure=settings.cookie_secure, samesite="strict",
+                        path="/", max_age=settings.portal_session_hours * 3600)
+
+
+def portal_session(request: Request, db: Session = Depends(get_db)):
+    """A session at any stage (also one still waiting for its authenticator code)."""
+    sess = accounts.session_for(db, request.cookies.get(accounts.COOKIE))
+    if sess is None:
+        raise HTTPException(401, "sign in required")
+    if request.method not in ("GET", "HEAD", "OPTIONS"):
+        if not secrets.compare_digest(request.headers.get("x-csrf-token", ""), sess.csrf_token):
+            raise HTTPException(403, "missing or wrong CSRF token")
+    return sess
+
+
+def signed_in_session(sess=Depends(portal_session)):
+    if not sess.mfa_passed:
+        raise HTTPException(401, "finish signing in")
+    return sess
+
+
+def _org(db: Session, acct: Account) -> dict | None:
+    agency = accounts.membership(acct, "agency")
+    if agency is None or not agency[1]:
+        return None
+    bp = db.get(BuyerProfile, agency[1])
+    if bp is None:
+        return None
+    return {"organization_name": bp.organization_name, "jurisdiction": bp.jurisdiction, "status": bp.status.value,
+            "law_enforcement": bp.organization_type in settings.law_enforcement_org_types}
+
+
+def _session_view(db: Session, sess) -> dict:
+    return {"stage": accounts.stage(sess), "csrf_token": sess.csrf_token, "account": accounts.account_view(sess.account),
+            "portal": accounts.portal_path(sess.account.role), "organization": _org(db, sess.account),
+            "idle_minutes": settings.portal_idle_minutes}
+
+
+def _new_signin(db: Session, response: Response, email: str, password: str) -> dict:
+    sess, token = accounts.login(db, email, password)
+    _set_cookie(response, token)
+    return _session_view(db, sess)
+
+
+def _create_user(db: Session, email: str, role: Role, **kw) -> User:
+    # Web sign-ups get a random API key nobody sees: agencies can issue a usable one later, and
+    # drivers' cameras get their own keys when paired.
+    user = User(email=email.strip().lower(), role=role, api_key_hash=hash_key(new_api_key()), **kw)
+    db.add(user)
+    try:
+        db.flush()
+    except IntegrityError:
+        raise services.ServiceError(409, "email_taken", "an account with this email already exists")
+    return user
+
+
+# ---------------------------------------------------------------- sign-in
+
+@router.post("/v1/auth/login")
+def login(body: LoginIn, request: Request, response: Response, db: Session = Depends(get_db)):
+    _browser_only(request)
+    try:
+        return _new_signin(db, response, body.email, body.password)
+    except services.ServiceError:
+        db.commit()  # keep the failed-attempt count and its audit entry
+        raise
+
+
+@router.get("/v1/auth/me")
+def me(sess=Depends(portal_session), db: Session = Depends(get_db)):
+    return _session_view(db, sess)
+
+
+@router.post("/v1/auth/mfa")
+def mfa(body: CodeIn, sess=Depends(portal_session), db: Session = Depends(get_db)):
+    try:
+        accounts.verify_mfa(db, sess, body.code)
+    except services.ServiceError:
+        db.commit()
+        raise
+    return _session_view(db, sess)
+
+
+@router.post("/v1/auth/mfa/setup")
+def mfa_setup(sess=Depends(portal_session), db: Session = Depends(get_db)):
+    return accounts.start_mfa_setup(db, sess)
+
+
+@router.get("/v1/auth/mfa/qr.svg", include_in_schema=False)
+def mfa_qr(sess=Depends(portal_session)):
+    import segno
+
+    acct = sess.account
+    if not acct.totp_pending_secret:
+        raise HTTPException(404, "start authenticator setup first")
+    buf = io.BytesIO()
+    segno.make(accounts.otpauth_uri(acct, acct.totp_pending_secret), error="m").save(
+        buf, kind="svg", scale=5, border=2, dark="#1c2230", xmldecl=False)
+    return Response(buf.getvalue(), media_type="image/svg+xml",
+                    headers={"Cache-Control": "no-store", "Content-Security-Policy": "default-src 'none'"})
+
+
+@router.post("/v1/auth/mfa/enable")
+def mfa_enable(body: CodeIn, sess=Depends(portal_session), db: Session = Depends(get_db)):
+    accounts.finish_mfa_setup(db, sess, body.code)
+    return _session_view(db, sess)
+
+
+@router.post("/v1/auth/mfa/disable")
+def mfa_disable(body: CodeIn, sess=Depends(signed_in_session), db: Session = Depends(get_db)):
+    try:
+        accounts.disable_mfa(db, sess, body.code)
+    except services.ServiceError:
+        db.commit()
+        raise
+    return _session_view(db, sess)
+
+
+@router.post("/v1/auth/password")
+def change_password(body: PasswordChangeIn, sess=Depends(signed_in_session), db: Session = Depends(get_db)):
+    try:
+        accounts.change_password(db, sess, body.current_password, body.new_password)
+    except services.ServiceError as e:
+        if e.code == "bad_login":
+            db.commit()
+        raise
+    return {"ok": True}
+
+
+@router.post("/v1/auth/logout")
+def logout(request: Request, response: Response, db: Session = Depends(get_db)):
+    accounts.logout(db, request.cookies.get(accounts.COOKIE))
+    response.delete_cookie(accounts.COOKIE, path="/", secure=settings.cookie_secure, httponly=True, samesite="strict")
+    return {"ok": True}
+
+
+@router.post("/v1/auth/accept")
+def accept(body: AcceptIn, request: Request, db: Session = Depends(get_db)):
+    """Set a password from an invite or reset link. The person then signs in as usual."""
+    _browser_only(request)
+    acct = accounts.accept_link(db, body.token, body.password)
+    return {"ok": True, "email": acct.email, "portal": accounts.portal_path(acct.role)}
+
+
+@router.post("/v1/auth/forgot")
+def forgot(body: ForgotIn, request: Request, db: Session = Depends(get_db)):
+    _browser_only(request)
+    accounts.request_reset(db, body.email)
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------- sign-up
+
+@router.post("/v1/signup/driver", status_code=201)
+def signup_driver(body: DriverSignupIn, request: Request, response: Response, db: Session = Depends(get_db)):
+    _browser_only(request)
+    state = body.home_state.strip().upper()
+    if state not in _driver_states():
+        raise services.ServiceError(422, "state_not_open", "sign-up isn't open in your state yet")
+    accounts.check_password_rules(body.password, body.email)
+    user = _create_user(db, body.email, Role.contributor)
+    db.add(DriverHome(user_id=user.id, state=state))
+    acct = accounts.create_account(db, email=body.email, role=PortalRole.driver, user_id=user.id, name=body.name,
+                                   password=body.password)
+    audit.record(db, action="contributor.signup", actor=user, target=user.id, detail={"via": "web", "account": acct.id})
+    return _new_signin(db, response, body.email, body.password)
+
+
+@router.post("/v1/signup/agency", status_code=201)
+def signup_agency(body: AgencySignupIn, request: Request, response: Response, db: Session = Depends(get_db)):
+    """An agency asks for access. Nothing works until the operator checks the agency and verifies it."""
+    _browser_only(request)
+    if body.organization_type not in settings.law_enforcement_org_types:
+        raise services.ServiceError(422, "not_law_enforcement", "only law-enforcement agencies can sign up")
+    accounts.check_password_rules(body.password, body.email)
+    user = _create_user(db, body.email, Role.buyer)
+    db.add(BuyerProfile(user_id=user.id, organization_name=body.organization_name.strip(),
+                        organization_type=body.organization_type, license_number=body.ori.strip().upper(),
+                        jurisdiction=body.jurisdiction.upper(), declared_purposes=["law_enforcement"]))
+    acct = accounts.create_account(db, email=body.email, role=PortalRole.agency_admin, user_id=user.id,
+                                   name=body.name, password=body.password)
+    audit.record(db, action="buyer.signup", actor=user, target=user.id,
+                 detail={"via": "web", "organization": body.organization_name, "ori": body.ori.upper(),
+                         "declared_purposes": ["law_enforcement"], "account": acct.id})
+    return _new_signin(db, response, body.email, body.password)
+
+
+US_STATES = ("AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY "
+             "NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY").split()
+
+
+def _driver_states() -> list[str]:
+    """States where drivers may sign up: the launch states if set, else wherever collection is allowed."""
+    from .jurisdiction import can_collect
+    base = list(settings.launch_states) or US_STATES
+    return [s for s in base if s in US_STATES and can_collect(s)]
+
+
+@router.get("/v1/signup/options")
+def signup_options():
+    return {"agency_types": list(settings.law_enforcement_org_types),
+            "min_password_length": settings.portal_min_password_length,
+            "driver_states": _driver_states()}
+
+
+# ---------------------------------------------------------------- agency: people, API key, audit, usage
+
+def agency_admin(user=Depends(buyer)):
+    """The agency's own API key, or an agency_admin's session. Officers can't manage the agency."""
+    taskings.require_agency(user)
+    acct = getattr(user, "portal_account", None)
+    if acct is not None and getattr(user, "portal_role", acct.role) != PortalRole.agency_admin:
+        raise HTTPException(403, "only an agency administrator can do this")
+    return user
+
+
+def agency_member(user=Depends(buyer)):
+    taskings.require_agency(user)
+    return user
+
+
+def _agency_role(acct: Account, agency_id: str) -> PortalRole | None:
+    m = accounts.membership(acct, "agency")
+    return m[0] if m is not None and m[1] == agency_id else None
+
+
+def _agency_account(db: Session, agency: User, account_id: str) -> Account:
+    acct = db.get(Account, account_id)
+    if acct is None or _agency_role(acct, agency.id) is None:
+        raise HTTPException(404, "user not found")
+    return acct
+
+
+def _agency_view(acct: Account, agency_id: str) -> dict:
+    """An agency sees only its own part of a shared sign-in: its role there, never the other portals."""
+    v = accounts.account_view(acct)
+    v["role"] = _agency_role(acct, agency_id).value
+    v["mfa_required"] = True
+    v["other_portals"] = len(v.pop("portals")) > 1
+    return v
+
+
+def _not_self(user, acct: Account) -> None:
+    me = getattr(user, "portal_account", None)
+    if me is not None and me.id == acct.id:
+        raise HTTPException(409, "you can't do this to your own account")
+
+
+@router.get("/v1/agency/users")
+def agency_users(user=Depends(agency_admin), db: Session = Depends(get_db)):
+    linked = select(AccountPortal.account_id).where(AccountPortal.user_id == user.id)
+    rows = db.execute(select(Account).where((Account.user_id == user.id) | Account.id.in_(linked))
+                      .order_by(Account.created_at)).scalars()
+    return [_agency_view(a, user.id) for a in rows if _agency_role(a, user.id) is not None]
+
+
+@router.post("/v1/agency/users", status_code=201)
+def agency_add_user(body: NewAccountIn, user=Depends(agency_admin), db: Session = Depends(get_db)):
+    if body.role not in ("officer", "agency_admin"):
+        raise HTTPException(422, "role must be officer or agency_admin")
+    existing = db.execute(select(Account).where(Account.email == body.email.strip().lower())).scalar_one_or_none()
+    if existing is not None:
+        # Someone who already signs in (for example as a driver) joins the agency with the same sign-in.
+        if accounts.membership(existing, "agency") is not None:
+            raise services.ServiceError(409, "email_taken", "this person already belongs to an agency")
+        if not existing.active:
+            raise services.ServiceError(409, "account_off", "this account is turned off; contact support")
+        accounts.link_portal(db, existing, PortalRole(body.role), user.id, actor=user)
+        audit.record(db, action="agency.user_added", actor=user, target=existing.id,
+                     detail={"email": existing.email, "role": body.role, "linked_existing": True})
+        try:
+            from . import notify
+            notify.notifier.send_email(
+                to=existing.email, subject="You've been added to an agency portal",
+                body=("Your Distributed ALPR sign-in now also opens your agency's portal. Sign in as usual "
+                      f"and choose it: {settings.public_base_url}/signin/\n"))
+        except Exception:  # noqa: BLE001
+            pass
+        return {"account": _agency_view(existing, user.id), "invite_url": None, "linked_existing": True}
+    acct = accounts.create_account(db, email=body.email, role=PortalRole(body.role), user_id=user.id, name=body.name,
+                                   created_by=getattr(getattr(user, "portal_account", None), "id", None))
+    audit.record(db, action="agency.user_added", actor=user, target=acct.id,
+                 detail={"email": acct.email, "role": acct.role.value})
+    url = accounts.issue_link(db, acct, "invite", actor=user)
+    return {"account": _agency_view(acct, user.id), "invite_url": url}
+
+
+@router.post("/v1/agency/users/{account_id}/deactivate")
+def agency_deactivate(account_id: str, user=Depends(agency_admin), db: Session = Depends(get_db)):
+    acct = _agency_account(db, user, account_id)
+    _not_self(user, acct)
+    if len(accounts.memberships(acct)) > 1:
+        # Their sign-in opens other portals too: take away only this agency.
+        accounts.unlink_portal(db, acct, "agency", actor=user)
+        return {"account_id": acct.id, "removed": True}
+    _set_active(db, user, acct, False)
+    return _agency_view(acct, user.id)
+
+
+@router.post("/v1/agency/users/{account_id}/reactivate")
+def agency_reactivate(account_id: str, user=Depends(agency_admin), db: Session = Depends(get_db)):
+    acct = _agency_account(db, user, account_id)
+    _set_active(db, user, acct, True)
+    return _agency_view(acct, user.id)
+
+
+@router.post("/v1/agency/users/{account_id}/reset")
+def agency_reset(account_id: str, body: ResetIn, user=Depends(agency_admin), db: Session = Depends(get_db)):
+    acct = _agency_account(db, user, account_id)
+    _not_self(user, acct)
+    if len(accounts.memberships(acct)) > 1:
+        raise services.ServiceError(409, "shared_signin", "this person's sign-in also opens another portal; they can "
+                                    "reset their own password from the sign-in page, or ask support")
+    r = _reset(db, user, acct, body.clear_mfa)
+    return {**r, "account": _agency_view(acct, user.id)}
+
+
+def _set_active(db: Session, actor, acct: Account, active: bool) -> dict:
+    acct.active = active
+    if not active:
+        accounts._end_sessions(db, acct.id)
+    audit.record(db, action="account.reactivated" if active else "account.deactivated", actor=actor, target=acct.id)
+    return accounts.account_view(acct)
+
+
+def _reset(db: Session, actor, acct: Account, clear_mfa: bool) -> dict:
+    accounts._end_sessions(db, acct.id)
+    url = accounts.issue_link(db, acct, "invite" if acct.password_hash is None else "reset",
+                              clear_mfa=clear_mfa, actor=actor)
+    return {"account": accounts.account_view(acct), "link": url}
+
+
+@router.post("/v1/agency/api-key")
+def agency_api_key(user=Depends(agency_admin), db: Session = Depends(get_db)):
+    """Issue a new API key for the agency's own systems (dispatch, CAD). The old key stops working."""
+    key = new_api_key()
+    u = db.get(User, user.id)
+    u.api_key_hash = hash_key(key)
+    audit.record(db, action="agency.api_key_rotated", actor=user, target=user.id)
+    return {"api_key": key}
+
+
+_EXPORT_FIELDS = ("time_utc", "action", "plate_or_target", "purpose", "case_reference", "by_email", "detail")
+
+
+def _agency_audit_rows(db: Session, agency: User, days: int) -> list[dict]:
+    since = utcnow() - timedelta(days=days)
+    q = (select(AuditLog).where(AuditLog.actor_id == agency.id, AuditLog.at >= since)
+         .order_by(AuditLog.seq.desc()).limit(20000))
+    out = []
+    for a in db.execute(q).scalars():
+        d = dict(a.detail or {})
+        out.append({"time_utc": a.at.isoformat(timespec="seconds"), "action": a.action, "plate_or_target": a.target,
+                    "purpose": d.pop("purpose", None), "case_reference": d.pop("case_reference", None),
+                    "by_email": d.pop("by_email", None),
+                    "detail": json.dumps({k: v for k, v in d.items() if k != "by_account"}, sort_keys=True, default=str)})
+    return out
+
+
+@router.get("/v1/agency/audit")
+def agency_audit(days: int = 90, format: str = "json", user=Depends(agency_admin), db: Session = Depends(get_db)):
+    """Everything the agency's people and keys did, from the tamper-evident audit log."""
+    days = min(max(days, 1), 366)
+    rows = _agency_audit_rows(db, user, days)
+    audit.record(db, action="agency.audit_export", actor=user, target=user.id,
+                 detail={"days": days, "rows": len(rows), "format": format})
+    if format != "csv":
+        return rows
+    buf = io.StringIO()
+    w = csv.DictWriter(buf, fieldnames=_EXPORT_FIELDS)
+    w.writeheader()
+    for r in rows:
+        # Cells starting with = + - @ would run as formulas in a spreadsheet.
+        w.writerow({k: ("'" + v if isinstance(v, str) and v[:1] in "=+-@" else v) for k, v in r.items()})
+    name = f"audit-{utcnow().date().isoformat()}.csv"
+    return Response(buf.getvalue(), media_type="text/csv",
+                    headers={"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-store"})
+
+
+@router.get("/v1/agency/usage")
+def agency_usage(user=Depends(agency_member), db: Session = Depends(get_db)):
+    """Lookups and hotlist use by month, for the usage and billing page."""
+    months: dict[str, dict] = defaultdict(lambda: {"lookups": 0, "refunded": 0, "amount_cents": 0})
+    for p in db.execute(select(Purchase).where(Purchase.buyer_id == user.id)).scalars():
+        m = months[p.created_at.strftime("%Y-%m")]
+        if p.status == PurchaseStatus.refunded:
+            m["refunded"] += 1
+        else:
+            m["lookups"] += 1
+            m["amount_cents"] += p.price_cents
+    alerts = defaultdict(int)
+    q = select(TaskingAlert.created_at).join(Tasking, Tasking.id == TaskingAlert.tasking_id).where(Tasking.agency_id == user.id)
+    for (at,) in db.execute(q):
+        alerts[at.strftime("%Y-%m")] += 1
+    keys = sorted(set(months) | set(alerts), reverse=True)
+    active = db.scalar(select(func.count()).select_from(Tasking).where(
+        Tasking.agency_id == user.id, Tasking.status == TaskingStatus.active))
+    return {"months": [{"month": k, **months[k], "alerts": alerts.get(k, 0)} for k in keys],
+            "active_hotlist": int(active or 0), "price_cents": settings.price_cents,
+            "invoices": [], "billing_connected": False}
+
+
+# ---------------------------------------------------------------- drivers: profile, devices, payouts
+
+@router.get("/v1/me/profile")
+def driver_profile(user=Depends(contributor)):
+    acct = getattr(user, "portal_account", None)
+    return {"email": acct.email if acct is not None else user.email, "payout_account_set": bool(user.payout_account_ref),
+            "min_payout_cents": settings.min_payout_cents, "earnings_hold_days": settings.earnings_hold_days,
+            "payout_setup_url": None}  # becomes the Stripe onboarding link once payouts are live
+
+
+@router.get("/v1/me/devices")
+def my_devices(user=Depends(contributor), db: Session = Depends(get_db)):
+    rows = db.execute(select(Device).where(Device.contributor_id == user.id, Device.revoked_at.is_(None))
+                      .order_by(Device.created_at)).scalars().all()
+    m = metrics.summary(db, [d.id for d in rows])
+    waiting = db.execute(select(PairingRequest).where(PairingRequest.claimed_by == user.id,
+                                                      PairingRequest.device_id.is_(None),
+                                                      PairingRequest.claimed_at > utcnow() - timedelta(hours=1))).scalars()
+    return {"devices": [accounts.device_view(d, m.get(d.id)) for d in rows],
+            "waiting": [{"name": r.claimed_name, "claimed_at": r.claimed_at} for r in waiting]}
+
+
+@router.post("/v1/me/devices/pair", status_code=202)
+def pair_device(body: PairIn, user=Depends(contributor), db: Session = Depends(get_db)):
+    try:
+        req = accounts.claim_pairing(db, user, body.code, body.name)
+    except services.ServiceError:
+        db.commit()  # keep the wrong-code count
+        raise
+    return {"status": "waiting_for_device", "name": req.claimed_name}
+
+
+def _my_device(db: Session, user, device_id: str) -> Device:
+    d = db.get(Device, device_id)
+    if d is None or d.contributor_id != user.id or d.revoked_at is not None:
+        raise HTTPException(404, "device not found")
+    return d
+
+
+@router.get("/v1/me/metrics")
+def my_metrics(days: int = 30, user=Depends(contributor), db: Session = Depends(get_db)):
+    """Miles, hours online and moving, and plates, for all this driver's cameras: totals and per day."""
+    days = min(max(days, 1), 366)
+    ids = list(db.scalars(select(Device.id).where(Device.contributor_id == user.id)))
+    return {"last_7_days": metrics.by_contributor(db, [user.id], 7).get(user.id, metrics.EMPTY),
+            "all_time": metrics.by_contributor(db, [user.id]).get(user.id, metrics.EMPTY),
+            "daily": metrics.daily(db, ids, days)}
+
+
+@router.patch("/v1/me/devices/{device_id}")
+def rename_device(device_id: str, body: RenameIn, user=Depends(contributor), db: Session = Depends(get_db)):
+    d = _my_device(db, user, device_id)
+    d.name = body.name.strip()
+    return accounts.device_view(d)
+
+
+@router.delete("/v1/me/devices/{device_id}")
+def revoke_device(device_id: str, user=Depends(contributor), db: Session = Depends(get_db)):
+    d = _my_device(db, user, device_id)
+    d.revoked_at = utcnow()
+    audit.record(db, action="device.revoked", actor=user, target=d.id)
+    return {"ok": True}
+
+
+def _caller_ip(request: Request) -> str:
+    # uvicorn runs with --proxy-headers behind Caddy, so this is the caller's own address.
+    return (request.client.host if request.client else "") or ""
+
+
+@router.get("/v1/me/devices/nearby")
+def nearby_cameras(request: Request, user=Depends(contributor), db: Session = Depends(get_db)):
+    """Unpaired cameras on the caller's home connection, with a link to each one's setup page."""
+    return {"cameras": accounts.nearby_cameras(db, _caller_ip(request))}
+
+
+@router.post("/v1/me/devices/setup-code", status_code=201)
+def new_setup_code(request: Request, user=Depends(contributor), db: Session = Depends(get_db)):
+    """A code to type on the camera's setup page. The camera redeems it for its own key."""
+    out = accounts.issue_setup_code(db, user)
+    out["cameras"] = accounts.nearby_cameras(db, _caller_ip(request))
+    return out
+
+
+@router.post("/v1/me/devices/{device_id}/setup-link")
+def device_setup_link(device_id: str, user=Depends(contributor), db: Session = Depends(get_db)):
+    """Open a paired camera's setup page (to change its hotspot) for a few minutes."""
+    d = _my_device(db, user, device_id)
+    out = accounts.make_setup_link(db, d)
+    audit.record(db, action="device.setup_link", actor=user, target=d.id)
+    return out
+
+
+@router.get("/v1/me/payouts")
+def my_payouts(user=Depends(contributor), db: Session = Depends(get_db)):
+    rows = db.execute(select(Payout).where(Payout.contributor_id == user.id).order_by(Payout.created_at.desc())
+                      .limit(100)).scalars()
+    return [{"payout_id": p.id, "amount_cents": p.amount_cents, "status": p.status.value, "created_at": p.created_at}
+            for p in rows]
+
+
+# ---------------------------------------------------------------- devices: pairing (no sign-in)
+
+@router.post("/v1/pairing", status_code=201)
+def pairing_start(body: PairStartIn, db: Session = Depends(get_db)):
+    """A camera with no key asks to be paired. It shows the code to its owner and polls with the token."""
+    open_now = db.scalar(select(func.count()).select_from(PairingRequest).where(
+        PairingRequest.expires_at > utcnow(), PairingRequest.claimed_by.is_(None)))
+    if open_now >= 5000:
+        raise HTTPException(429, "pairing is busy; try again in a few minutes")
+    return accounts.start_pairing(db, body.hardware_id, body.software_version)
+
+
+@router.post("/v1/pairing/poll")
+def pairing_poll(body: PollIn, db: Session = Depends(get_db)):
+    return accounts.poll_pairing(db, body.poll_token)
+
+
+@router.post("/v1/setup/checkin")
+def setup_checkin(body: CheckinIn, request: Request, db: Session = Depends(get_db)):
+    """A camera on home Wi-Fi says where its setup page is. No key needed: it may not have one yet."""
+    accounts.camera_checkin(db, body.hardware_id, _caller_ip(request), body.setup_url, body.software_version)
+    return {"ok": True, "checkin_seconds": 60}
+
+
+@router.post("/v1/pairing/redeem")
+def pairing_redeem(body: RedeemIn, request: Request, db: Session = Depends(get_db)):
+    """A camera trades the code the driver typed on its setup page for its own key."""
+    try:
+        return accounts.redeem_setup_code(db, body.code, body.hardware_id, body.software_version, body.name,
+                                          _caller_ip(request))
+    except services.ServiceError:
+        db.commit()  # keep the wrong-code count
+        raise
+
+
+@router.post("/v1/device/setup-link/verify")
+def setup_link_verify(body: SetupTokenIn, user=Depends(contributor), db: Session = Depends(get_db)):
+    """A paired camera checks a setup link before it opens its setup page."""
+    device = getattr(user, "device", None)
+    if device is None:
+        raise HTTPException(403, "camera key required")
+    if not accounts.check_setup_link(db, device, body.token):
+        raise HTTPException(404, "this setup link is wrong or has expired; open a new one from the driver portal")
+    return {"ok": True}
+
+
+@router.post("/v1/device/metrics")
+def device_metrics(body: metrics.MetricsIn, user=Depends(contributor), db: Session = Depends(get_db)):
+    """A paired camera's daily miles driven, hours online/moving/reading and plates read (totals only)."""
+    device = getattr(user, "device", None)
+    if device is None:
+        raise HTTPException(403, "camera key required")
+    return {"ok": True, "days": metrics.record(db, device.id, body.days)}
+
+
+# ---------------------------------------------------------------- operator console extras
+
+@router.get("/v1/admin/overview")
+def admin_overview(_=Depends(admin), db: Session = Depends(get_db)):
+    from .models import SightingStatus
+    day = utcnow() - timedelta(days=1)
+    count = lambda q: int(db.scalar(q) or 0)  # noqa: E731
+    return {
+        "buyers_pending": count(select(func.count()).select_from(BuyerProfile).where(BuyerProfile.status == BuyerStatus.pending)),
+        "flagged_sightings": count(select(func.count()).select_from(Sighting).where(Sighting.status == SightingStatus.flagged)),
+        "sightings_24h": count(select(func.count()).select_from(Sighting).where(Sighting.created_at >= day)),
+        "purchases_24h": count(select(func.count()).select_from(Purchase).where(Purchase.created_at >= day)),
+        "drivers": count(select(func.count()).select_from(User).where(User.role == Role.contributor)),
+        "devices_seen_24h": count(select(func.count()).select_from(Device).where(Device.revoked_at.is_(None),
+                                                                                Device.last_seen_at >= day)),
+        "active_taskings": count(select(func.count()).select_from(Tasking).where(Tasking.status == TaskingStatus.active)),
+    }
+
+
+@router.get("/v1/admin/suppressions")
+def admin_suppressions(_=Depends(admin), db: Session = Depends(get_db)):
+    rows = db.execute(select(SuppressedPlate).order_by(SuppressedPlate.created_at.desc()).limit(2000)).scalars()
+    return [{"plate": s.plate, "reason": s.reason, "created_at": s.created_at} for s in rows]
+
+
+@router.get("/v1/admin/purchases")
+def admin_purchases(plate: str | None = None, buyer_id: str | None = None, limit: int = 200,
+                    _=Depends(admin), db: Session = Depends(get_db)):
+    q = select(Purchase, BuyerProfile.organization_name).join(BuyerProfile, BuyerProfile.user_id == Purchase.buyer_id, isouter=True)
+    if plate:
+        q = q.where(Purchase.plate == services.normalize_plate(plate))
+    if buyer_id:
+        q = q.where(Purchase.buyer_id == buyer_id)
+    q = q.order_by(Purchase.created_at.desc()).limit(min(max(limit, 1), 1000))
+    return [{"purchase_id": p.id, "buyer_id": p.buyer_id, "organization_name": org, "plate": p.plate,
+             "purpose": p.purpose, "case_reference": p.case_reference, "price_cents": p.price_cents,
+             "status": p.status.value, "created_at": p.created_at} for p, org in db.execute(q)]
+
+
+@router.get("/v1/admin/contributors")
+def admin_contributors(_=Depends(admin), db: Session = Depends(get_db)):
+    users = db.execute(select(User).where(User.role == Role.contributor).order_by(User.created_at.desc())
+                       .limit(1000)).scalars().all()
+    ids = [u.id for u in users]
+    devices = defaultdict(list)
+    for d in db.execute(select(Device).where(Device.contributor_id.in_(ids), Device.revoked_at.is_(None))).scalars():
+        devices[d.contributor_id].append(d)
+    sightings = dict(db.execute(select(Sighting.contributor_id, func.count()).where(Sighting.contributor_id.in_(ids))
+                                .group_by(Sighting.contributor_id)).all())
+    balances = dict(db.execute(select(LedgerEntry.account, func.sum(LedgerEntry.amount_cents))
+                               .where(LedgerEntry.account.in_([f"contributor:{i}" for i in ids]))
+                               .group_by(LedgerEntry.account)).all())
+    week, ever = metrics.by_contributor(db, ids, 7), metrics.by_contributor(db, ids)
+    out = []
+    for u in users:
+        ds = devices.get(u.id, [])
+        seen = [d.last_seen_at for d in ds if d.last_seen_at]
+        out.append({"user_id": u.id, "email": u.email, "active": u.active, "created_at": u.created_at,
+                    "devices": len(ds), "last_seen_at": max(seen) if seen else None,
+                    "sightings_kept": int(sightings.get(u.id, 0)),
+                    "balance_cents": int(balances.get(f"contributor:{u.id}", 0) or 0),
+                    "payout_account_set": bool(u.payout_account_ref),
+                    "last_7_days": week.get(u.id, metrics.EMPTY), "all_time": ever.get(u.id, metrics.EMPTY)})
+    return out
+
+
+@router.get("/v1/admin/contributors/{user_id}/metrics")
+def admin_contributor_metrics(user_id: str, days: int = 30, _=Depends(admin), db: Session = Depends(get_db)):
+    """One driver's daily miles and hours (for working out hourly pay), all their cameras."""
+    days = min(max(days, 1), 366)
+    ids = list(db.scalars(select(Device.id).where(Device.contributor_id == user_id)))
+    return {"user_id": user_id, "daily": metrics.daily(db, ids, days),
+            "by_device": {d.id: {"name": d.name, **v} for d in db.scalars(select(Device).where(Device.id.in_(ids)))
+                          for v in [metrics.totals(db, [d.id], days).get(d.id, metrics.EMPTY)]}}
+
+
+@router.post("/v1/admin/buyers/{user_id}/invite", status_code=201)
+def admin_invite_agency(user_id: str, body: InviteIn, actor=Depends(admin), db: Session = Depends(get_db)):
+    """Give an agency (for example one set up through the API) its first portal administrator."""
+    bp = db.get(BuyerProfile, user_id)
+    if bp is None:
+        raise HTTPException(404, "buyer not found")
+    email = (body.email or bp.user.email).strip().lower()
+    existing = db.execute(select(Account).where(Account.email == email)).scalar_one_or_none()
+    if existing is not None:
+        accounts.link_portal(db, existing, PortalRole.agency_admin, user_id, actor=actor)
+        return {"account": accounts.account_view(existing), "invite_url": None, "linked_existing": True}
+    acct = accounts.create_account(db, email=email, role=PortalRole.agency_admin, user_id=user_id, name=body.name,
+                                   created_by=actor.id)
+    url = accounts.issue_link(db, acct, "invite", actor=actor)
+    return {"account": accounts.account_view(acct), "invite_url": url}
+
+
+@router.get("/v1/admin/accounts")
+def admin_accounts(role: str | None = None, _=Depends(admin), db: Session = Depends(get_db)):
+    q = select(Account).order_by(Account.created_at.desc()).limit(2000)
+    if role:
+        r = PortalRole(role)
+        q = q.where((Account.role == r) | Account.id.in_(select(AccountPortal.account_id).where(AccountPortal.role == r)))
+    rows = db.execute(q).scalars().all()
+    out = []
+    for a in rows:
+        org = _org(db, a)
+        out.append({**accounts.account_view(a), "organization_name": org["organization_name"] if org else None,
+                    "user_id": a.user_id})
+    return out
+
+
+@router.post("/v1/admin/accounts/{account_id}/portals", status_code=201)
+def admin_link_portal(account_id: str, body: LinkPortalIn, actor=Depends(admin), db: Session = Depends(get_db)):
+    """Let an account open one more portal with the same sign-in."""
+    acct = _any_account(db, account_id)
+    if body.portal == "admin":
+        accounts.link_portal(db, acct, PortalRole.staff, None, actor=actor)
+    elif body.portal == "agency":
+        if body.role not in ("officer", "agency_admin") or not body.agency_id:
+            raise HTTPException(422, "give role (officer or agency_admin) and agency_id")
+        if db.get(BuyerProfile, body.agency_id) is None:
+            raise HTTPException(404, "agency not found")
+        accounts.link_portal(db, acct, PortalRole(body.role), body.agency_id, actor=actor)
+    else:
+        if accounts.membership(acct, "driver") is not None:
+            raise services.ServiceError(409, "portal_linked", "this account already opens the driver portal")
+        # A new driver record. Its email must be unique among users; when the account's email is already
+        # an agency's user record, the driver record gets a placeholder (the portal shows the account's).
+        taken = db.execute(select(User.id).where(User.email == acct.email)).first()
+        user = _create_user(db, f"driver+{acct.id}@accounts.invalid" if taken else acct.email, Role.contributor)
+        audit.record(db, action="contributor.signup", actor=actor, target=user.id, detail={"via": "admin_link", "account": acct.id})
+        accounts.link_portal(db, acct, PortalRole.driver, user.id, actor=actor)
+    return accounts.account_view(acct)
+
+
+@router.delete("/v1/admin/accounts/{account_id}/portals/{portal}")
+def admin_unlink_portal(account_id: str, portal: str, actor=Depends(admin), db: Session = Depends(get_db)):
+    acct = _any_account(db, account_id)
+    if portal == "admin":
+        _not_self(actor, acct)
+    accounts.unlink_portal(db, acct, portal, actor=actor)
+    return accounts.account_view(acct)
+
+
+@router.post("/v1/admin/staff", status_code=201)
+def admin_add_staff(body: NewAccountIn, actor=Depends(admin), db: Session = Depends(get_db)):
+    acct = accounts.create_account(db, email=body.email, role=PortalRole.staff, user_id=None, name=body.name,
+                                   created_by=actor.id)
+    audit.record(db, action="staff.added", actor=actor, target=acct.id, detail={"email": acct.email})
+    return {"account": accounts.account_view(acct), "invite_url": accounts.issue_link(db, acct, "invite", actor=actor)}
+
+
+def _any_account(db: Session, account_id: str) -> Account:
+    acct = db.get(Account, account_id)
+    if acct is None:
+        raise HTTPException(404, "account not found")
+    return acct
+
+
+@router.post("/v1/admin/accounts/{account_id}/deactivate")
+def admin_deactivate(account_id: str, actor=Depends(admin), db: Session = Depends(get_db)):
+    acct = _any_account(db, account_id)
+    _not_self(actor, acct)
+    return _set_active(db, actor, acct, False)
+
+
+@router.post("/v1/admin/accounts/{account_id}/reactivate")
+def admin_reactivate(account_id: str, actor=Depends(admin), db: Session = Depends(get_db)):
+    return _set_active(db, actor, _any_account(db, account_id), True)
+
+
+@router.post("/v1/admin/accounts/{account_id}/reset")
+def admin_reset(account_id: str, body: ResetIn, actor=Depends(admin), db: Session = Depends(get_db)):
+    acct = _any_account(db, account_id)
+    _not_self(actor, acct)
+    return _reset(db, actor, acct, body.clear_mfa)

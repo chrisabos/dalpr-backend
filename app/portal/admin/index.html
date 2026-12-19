@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Operator console</title>
+<link rel="stylesheet" href="../portal.css">
+<script src="../common.js" defer></script>
+<script src="admin.js" defer></script>
+</head>
+<body>
+<header class="top admin">
+  <div class="brand">Operator console</div>
+  <div id="who" class="who" hidden>
+    <span id="who-name"></span>
+    <button id="signout" class="link" type="button">Sign out</button>
+  </div>
+</header>
+
+<main>
+  <div id="auth" hidden></div>
+
+  <div id="app" hidden>
+    <nav class="tabs" role="tablist">
+      <button type="button" data-tab="home" class="active">Overview</button>
+      <button type="button" data-tab="agencies">Agencies</button>
+      <button type="button" data-tab="flagged">Flagged sightings</button>
+      <button type="button" data-tab="suppress">Suppressed plates</button>
+      <button type="button" data-tab="purchases">Lookups and refunds</button>
+      <button type="button" data-tab="drivers">Drivers</button>
+      <button type="button" data-tab="finance">Finance</button>
+      <button type="button" data-tab="audit">Audit log</button>
+      <button type="button" data-tab="accounts">Accounts</button>
+      <button type="button" data-tab="account">My account</button>
+    </nav>
+    <p id="notice" class="notice" role="status" hidden></p>
+
+    <section id="tab-home" class="tab"><div id="home-stats" class="stats"></div></section>
+
+    <section id="tab-agencies" class="tab" hidden>
+      <div class="card">
+        <div class="row">
+          <h2>Agencies and buyers</h2>
+          <label class="inline">Show <select id="agency-filter">
+            <option value="pending" selected>Waiting for verification</option><option value="verified">Verified</option>
+            <option value="suspended">Suspended</option><option value="rejected">Rejected</option><option value="">All</option>
+          </select></label>
+        </div>
+        <p class="muted">Before verifying: look the ORI up, call the agency on a number you found yourself (not one from the form), and confirm the person works there.</p>
+        <div id="agencies-body"></div>
+        <div id="agency-link"></div>
+      </div>
+    </section>
+
+    <section id="tab-flagged" class="tab" hidden>
+      <div class="card">
+        <h2>Flagged sightings</h2>
+        <p class="muted">Reads the checks found suspicious. They aren't sold or paid until accepted here. Viewing a photo is logged.</p>
+        <div id="flagged-body"></div>
+      </div>
+    </section>
+
+    <section id="tab-suppress" class="tab" hidden>
+      <div class="card">
+        <h2>Suppress a plate</h2>
+        <p class="muted">A suppressed plate is never sold or alerted on, and buyers see "no data". Use for protective orders, court orders and opt-outs. This can't be undone from here.</p>
+        <form id="suppress-form" class="grid">
+          <label>Plate <input name="plate" required maxlength="32" spellcheck="false" autocapitalize="characters"></label>
+          <label class="wide">Reason <input name="reason" required minlength="3" maxlength="256" placeholder="e.g. Protective order, case 2026-123"></label>
+          <div class="actions"><button type="submit">Suppress</button></div>
+        </form>
+      </div>
+      <div class="card"><h2>Suppressed plates</h2><div id="suppress-body"></div></div>
+    </section>
+
+    <section id="tab-purchases" class="tab" hidden>
+      <div class="card">
+        <h2>Lookups</h2>
+        <form id="purchase-search" class="grid">
+          <label>Plate <input name="plate" maxlength="32" spellcheck="false" autocapitalize="characters"></label>
+          <div class="actions"><button type="submit">Search</button></div>
+        </form>
+        <div id="purchases-body"></div>
+      </div>
+    </section>
+
+    <section id="tab-drivers" class="tab" hidden>
+      <div class="card"><h2>Drivers</h2><div id="drivers-body"></div></div>
+    </section>
+
+    <section id="tab-finance" class="tab" hidden>
+      <div class="card"><h2>Money</h2><div id="finance-body"></div></div>
+    </section>
+
+    <section id="tab-audit" class="tab" hidden>
+      <div class="card">
+        <h2>Audit log</h2>
+        <form id="audit-form" class="grid">
+          <label>Plate or target <input name="target" maxlength="128" spellcheck="false"></label>
+          <label>Actor id <input name="actor_id" maxlength="32" spellcheck="false"></label>
+          <div class="actions"><button type="submit">Search</button><button id="audit-verify" type="button" class="secondary">Check the chain</button></div>
+        </form>
+        <p id="audit-chain" class="muted"></p>
+        <div id="audit-body"></div>
+      </div>
+    </section>
+
+    <section id="tab-accounts" class="tab" hidden>
+      <div class="card">
+        <h2>Add staff</h2>
+        <p class="muted">Staff can do everything in this console. They must use an authenticator app.</p>
+        <form id="staff-form" class="grid">
+          <label>Email <input name="email" type="email" required maxlength="320"></label>
+          <label>Name <input name="name" maxlength="128"></label>
+          <div class="actions"><button type="submit">Send invite</button></div>
+        </form>
+        <div id="staff-link"></div>
+      </div>
+      <div class="card">
+        <div class="row">
+          <h2>Portal accounts</h2>
+          <label class="inline">Role <select id="accounts-filter">
+            <option value="">All</option><option value="staff">Staff</option><option value="agency_admin">Agency admin</option>
+            <option value="officer">Officer</option><option value="driver">Driver</option>
+          </select></label>
+        </div>
+        <div id="accounts-body"></div>
+      </div>
+    </section>
+
+    <section id="tab-account" class="tab" hidden></section>
+  </div>
+</main>
+<footer class="foot">Everything done here is recorded in the audit log under your name.</footer>
+</body>
+</html>

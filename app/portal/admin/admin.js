@@ -1,0 +1,258 @@
+// Operator console: verify agencies, review flagged sightings, suppress plates, refunds, drivers,
+// finance, the audit log and portal accounts. Screens over the existing /v1/admin API.
+"use strict";
+
+(() => {
+  const P = window.Portal;
+  const { api, el, label, money, when, ago, notify, fail } = P;
+  const $ = (id) => document.getElementById(id);
+  let showTab = null;
+  const objectUrls = [];
+  const q = (params) => new URLSearchParams(Object.entries(params).filter(([, v]) => v)).toString();
+
+  function onTab(name) {
+    while (objectUrls.length) URL.revokeObjectURL(objectUrls.pop());
+    const load = { home: loadHome, agencies: loadAgencies, flagged: loadFlagged, suppress: loadSuppressed,
+                   purchases: () => loadPurchases(""), drivers: loadDrivers, finance: loadFinance, audit: () => loadAudit({}),
+                   accounts: loadAccounts, account: () => P.accountPanel($("tab-account")) }[name];
+    if (load) load();
+  }
+
+  const stat = (n, k, tab, attention) => el("div", { class: `stat ${attention ? "attention" : ""}` },
+    el("div", { class: "n" }, String(n)), el("div", { class: "k" }, tab ? P.link(k, () => showTab(tab)) : k));
+
+  async function loadHome() {
+    try {
+      const o = await api("GET", "/v1/admin/overview");
+      $("home-stats").replaceChildren(
+        stat(o.buyers_pending, "Agencies waiting", "agencies", o.buyers_pending > 0),
+        stat(o.flagged_sightings, "Flagged sightings", "flagged", o.flagged_sightings > 0),
+        stat(o.sightings_24h, "Sightings, last 24 h"), stat(o.purchases_24h, "Lookups, last 24 h", "purchases"),
+        stat(o.drivers, "Drivers", "drivers"), stat(o.devices_seen_24h, "Cameras seen, last 24 h"),
+        stat(o.active_taskings, "Active hotlist entries"));
+    } catch (e) { fail(e); }
+  }
+
+  // ------------------------------------------------------------------ agencies
+
+  async function loadAgencies() {
+    const status = $("agency-filter").value;
+    try {
+      const rows = await api("GET", `/v1/admin/buyers?${q({ status })}`);
+      $("agencies-body").replaceChildren(P.table(["Agency", "Type", "ORI / licence", "State", "Contact", "Signed up", "Status", ""],
+        rows.map((b) => el("tr", {},
+          el("td", {}, b.organization_name), el("td", {}, label(b.organization_type)), el("td", {}, b.license_number || ""),
+          el("td", {}, b.jurisdiction), el("td", {}, b.email), el("td", {}, when(b.created_at)),
+          el("td", { class: `status-${b.status}` }, label(b.status), b.notes ? el("div", { class: "muted small" }, b.notes) : null),
+          el("td", { class: "row-actions" },
+            b.status !== "verified" ? P.action("Verify", async () => {
+              const notes = window.prompt(`Verify ${b.organization_name} for: ${b.declared_purposes.join(", ")}.\nHow did you check them? (saved to the audit log)`);
+              if (!notes || !notes.trim()) return;
+              await api("POST", `/v1/admin/buyers/${b.user_id}/verify`, { approve: true, notes: notes.trim() });
+              notify(`${b.organization_name} verified.`); loadAgencies();
+            }) : null,
+            b.status === "pending" ? P.action("Reject", async () => {
+              const notes = window.prompt(`Reject ${b.organization_name}? Reason:`);
+              if (!notes || !notes.trim()) return;
+              await api("POST", `/v1/admin/buyers/${b.user_id}/verify`, { approve: false, notes: notes.trim() });
+              loadAgencies();
+            }, "danger") : null,
+            b.status === "verified" ? P.action("Suspend", async () => {
+              if (!window.confirm(`Suspend ${b.organization_name}? Its people lose access to data at once.`)) return;
+              await api("POST", `/v1/admin/buyers/${b.user_id}/suspend`); loadAgencies();
+            }, "danger") : null,
+            P.action("Invite admin", async () => {
+              const email = window.prompt(`Email for ${b.organization_name}'s portal administrator`, b.email);
+              if (!email) return;
+              const r = await api("POST", `/v1/admin/buyers/${b.user_id}/invite`, { email: email.trim() });
+              $("agency-link").replaceChildren(P.secretBox(`Invite for ${r.account.email}`, r.invite_url, "Emailed too. Works once, for 7 days."));
+            }, "secondary")))),
+        status === "pending" ? "No agencies waiting." : "None."));
+    } catch (e) { fail(e); }
+  }
+
+  // ------------------------------------------------------------------ flagged sightings
+
+  async function loadFlagged() {
+    try {
+      const rows = await api("GET", "/v1/admin/sightings/flagged");
+      $("flagged-body").replaceChildren(P.table(["Seen", "Plate", "Why flagged", "Driver", "Photo", ""],
+        rows.map((s) => {
+          const photoCell = el("td", {}, s.photo_url ? P.action("Show photo", async (btn) => {
+            const url = URL.createObjectURL(await api("GET", s.photo_url));
+            objectUrls.push(url);
+            btn.replaceWith(el("img", { class: "photo", src: url, alt: `Photo of ${s.plate}` }));
+          }, "secondary") : el("span", { class: "muted" }, "none"));
+          const review = (accept) => P.action(accept ? "Accept" : "Reject", async () => {
+            await api("POST", `/v1/admin/sightings/${s.id}/review`, { accept });
+            notify(`Sighting of ${s.plate} ${accept ? "accepted" : "rejected"}.`); loadFlagged();
+          }, accept ? "" : "danger");
+          return el("tr", {}, el("td", {}, when(s.observed_at)), el("td", { class: "plate" }, s.plate), el("td", {}, label(s.reason)),
+            el("td", { class: "small" }, s.contributor_id), photoCell, el("td", { class: "row-actions" }, review(true), review(false)));
+        }), "Nothing flagged."));
+    } catch (e) { fail(e); }
+  }
+
+  // ------------------------------------------------------------------ suppressions
+
+  async function loadSuppressed() {
+    try {
+      const rows = await api("GET", "/v1/admin/suppressions");
+      $("suppress-body").replaceChildren(P.table(["Plate", "Reason", "Since"],
+        rows.map((s) => el("tr", {}, el("td", { class: "plate" }, s.plate), el("td", {}, s.reason), el("td", {}, when(s.created_at)))),
+        "No suppressed plates."));
+    } catch (e) { fail(e); }
+  }
+
+  async function suppress(ev) {
+    ev.preventDefault();
+    const f = ev.target;
+    if (!window.confirm(`Suppress ${f.plate.value.trim()}? It will never be sold or alerted on.`)) return;
+    try {
+      const r = await api("POST", "/v1/admin/suppressions", { plate: f.plate.value.trim(), reason: f.reason.value.trim() });
+      notify(`${r.plate} suppressed.`); f.reset(); loadSuppressed();
+    } catch (e) { fail(e); }
+  }
+
+  // ------------------------------------------------------------------ lookups and refunds
+
+  async function loadPurchases(plate) {
+    try {
+      const rows = await api("GET", `/v1/admin/purchases?${q({ plate })}`);
+      $("purchases-body").replaceChildren(P.table(["Date", "Buyer", "Plate", "Purpose", "Case", "Price", "Status", ""],
+        rows.map((p) => el("tr", {}, el("td", {}, when(p.created_at)), el("td", {}, p.organization_name || p.buyer_id),
+          el("td", { class: "plate" }, p.plate), el("td", {}, label(p.purpose)), el("td", {}, p.case_reference),
+          el("td", {}, money(p.price_cents)), el("td", { class: `status-${p.status}` }, label(p.status)),
+          el("td", {}, p.status === "completed" ? P.action("Refund", async () => {
+            const reason = window.prompt(`Refund ${money(p.price_cents)} to ${p.organization_name}? Reason:`);
+            if (!reason || reason.trim().length < 3) return;
+            await api("POST", `/v1/admin/purchases/${p.purchase_id}/refund`, { reason: reason.trim() });
+            notify("Refunded."); loadPurchases(plate);
+          }, "danger") : null))),
+        "No lookups found."));
+    } catch (e) { fail(e); }
+  }
+
+  // ------------------------------------------------------------------ drivers
+
+  async function loadDrivers() {
+    try {
+      const rows = await api("GET", "/v1/admin/contributors");
+      // Last 7 days from the cameras' own tallies. "Moving" is the share of hours on spent driving: a
+      // camera left running in a parked car shows many hours on and a low share (flagged).
+      const pct = (x) => (x == null ? "" : `${Math.round(x * 100)}%`);
+      $("drivers-body").replaceChildren(P.table(["Email", "Joined", "Cameras", "Last seen", "Hours on (7d)", "Moving (7d)",
+        "Miles (7d)", "Plates/hour reading (7d)", "Sightings kept", "Balance", "Payouts set up"],
+        rows.map((d) => {
+          const w = d.last_7_days || {};
+          const parked = w.hours_online >= 2 && w.moving_share != null && w.moving_share < 0.3;
+          return el("tr", {}, el("td", {}, d.email), el("td", {}, when(d.created_at)), el("td", {}, String(d.devices)),
+            el("td", {}, ago(d.last_seen_at)), el("td", {}, String(w.hours_online ?? 0)),
+            el("td", { class: parked ? "health-bad" : "", title: parked ? "Mostly on while parked" : "" }, pct(w.moving_share)),
+            el("td", {}, String(w.miles ?? 0)), el("td", {}, w.plates_per_reading_hour == null ? "" : String(w.plates_per_reading_hour)),
+            el("td", {}, String(d.sightings_kept)), el("td", {}, money(d.balance_cents)),
+            el("td", {}, d.payout_account_set ? "Yes" : "No"));
+        }), "No drivers yet."));
+    } catch (e) { fail(e); }
+  }
+
+  // ------------------------------------------------------------------ finance
+
+  async function loadFinance() {
+    try {
+      const f = await api("GET", "/v1/admin/finance");
+      $("finance-body").replaceChildren(
+        P.facts([["Gross lookup sales", money(f.gross_sales_cents)], ["Platform revenue", money(f.platform_revenue_cents)],
+                 ["Owed to drivers", money(f.contributor_liability_cents)], ["Paid out to drivers", money(f.paid_out_cents)],
+                 ["Lookups", String(f.purchases)],
+                 ["Ledger balanced", el("span", { class: f.ledger_balanced ? "health-ok" : "health-bad" }, f.ledger_balanced ? "Yes" : "NO: investigate")]]));
+    } catch (e) { fail(e); }
+  }
+
+  // ------------------------------------------------------------------ audit log
+
+  async function loadAudit(params) {
+    try {
+      const rows = await api("GET", `/v1/admin/audit?${q({ ...params, limit: 300 })}`);
+      $("audit-body").replaceChildren(P.table(["#", "Time", "Action", "Target", "Actor", "Details"],
+        rows.map((a) => {
+          const d = { ...(a.detail || {}) };
+          const by = d.by_email; delete d.by_email; delete d.by_account;
+          return el("tr", {}, el("td", {}, String(a.seq)), el("td", {}, when(a.at)), el("td", {}, a.action),
+            el("td", { class: "small" }, a.target || ""), el("td", { class: "small" }, by || a.actor_id || "system"),
+            el("td", { class: "small" }, Object.keys(d).length ? JSON.stringify(d) : ""));
+        }), "No entries."));
+    } catch (e) { fail(e); }
+  }
+
+  async function verifyChain() {
+    try {
+      const r = await api("GET", "/v1/admin/audit/verify");
+      const p = $("audit-chain");
+      p.textContent = r.ok ? "Chain checked: no entry has been changed or removed." : `Chain broken at entry ${r.first_bad_seq}. Investigate now.`;
+      p.className = r.ok ? "health-ok" : "warn";
+    } catch (e) { fail(e); }
+  }
+
+  // ------------------------------------------------------------------ accounts
+
+  async function loadAccounts() {
+    try {
+      const rows = await api("GET", `/v1/admin/accounts?${q({ role: $("accounts-filter").value })}`);
+      const me = P.session.account.account_id;
+      const has = (a, k) => (a.portals || []).some((p) => p.portal === k);
+      const linkBtn = (a, k, text) => has(a, k) ? null : P.action(text, async () => {
+        if (!window.confirm(`Let ${a.email} open the ${k === "admin" ? "operator console" : "driver portal"} with the same sign-in?`)) return;
+        await api("POST", `/v1/admin/accounts/${a.account_id}/portals`, { portal: k }); loadAccounts();
+      }, "secondary");
+      $("accounts-body").replaceChildren(P.table(["Email", "Name", "Portals", "Agency", "Status", "Authenticator", "Last sign-in", ""],
+        rows.map((a) => el("tr", {}, el("td", {}, a.email), el("td", {}, a.name || ""),
+          el("td", {}, (a.portals && a.portals.length ? a.portals : [{ portal: a.role, role: a.role }]).map((p, i) => [i ? ", " : "",
+            label(p.role), (a.portals || []).length > 1 && a.account_id !== me ? [" ", P.link("remove", async () => {
+              if (!window.confirm(`Remove ${label(p.role)} from ${a.email}? Their other portals keep working.`)) return;
+              try { await api("DELETE", `/v1/admin/accounts/${a.account_id}/portals/${p.portal}`); loadAccounts(); } catch (e) { fail(e); }
+            })] : null])),
+          el("td", {}, a.organization_name || ""), el("td", {}, !a.active ? "Turned off" : a.invite_pending ? "Invite sent" : "Active"),
+          el("td", {}, a.mfa_enabled ? "On" : "Off"), el("td", {}, when(a.last_login_at)),
+          el("td", { class: "row-actions" }, a.account_id === me ? el("span", { class: "muted" }, "You") : [
+            a.active ? P.action("Turn off", async () => {
+              if (!window.confirm(`Turn off ${a.email}?`)) return;
+              await api("POST", `/v1/admin/accounts/${a.account_id}/deactivate`); loadAccounts();
+            }, "danger") : P.action("Turn on", async () => { await api("POST", `/v1/admin/accounts/${a.account_id}/reactivate`); loadAccounts(); }, "secondary"),
+            linkBtn(a, "driver", "Add driver portal"), linkBtn(a, "admin", "Add console"),
+            P.action("Reset sign-in", async () => {
+              if (!window.confirm(`Reset ${a.email}? They're signed out and get a link to set a new password and authenticator.`)) return;
+              const r = await api("POST", `/v1/admin/accounts/${a.account_id}/reset`, { clear_mfa: true });
+              $("staff-link").replaceChildren(P.secretBox(`Link for ${a.email}`, r.link, "Emailed too. Works once."));
+            }, "secondary")]))), "No accounts."));
+    } catch (e) { fail(e); }
+  }
+
+  async function addStaff(ev) {
+    ev.preventDefault();
+    const f = ev.target;
+    try {
+      const r = await api("POST", "/v1/admin/staff", { email: f.email.value.trim(), name: f.name.value.trim() || null });
+      $("staff-link").replaceChildren(P.secretBox(`Invite for ${r.account.email}`, r.invite_url, "Emailed too. Works once, for 7 days."));
+      f.reset(); loadAccounts();
+    } catch (e) { fail(e); }
+  }
+
+  document.addEventListener("DOMContentLoaded", () => {
+    showTab = P.tabs(onTab);
+    $("agency-filter").addEventListener("change", loadAgencies);
+    $("suppress-form").addEventListener("submit", suppress);
+    $("purchase-search").addEventListener("submit", (ev) => { ev.preventDefault(); loadPurchases(ev.target.plate.value.trim()); });
+    $("audit-form").addEventListener("submit", (ev) => { ev.preventDefault(); loadAudit({ target: ev.target.target.value.trim(), actor_id: ev.target.actor_id.value.trim() }); });
+    $("audit-verify").addEventListener("click", verifyChain);
+    $("staff-form").addEventListener("submit", addStaff);
+    $("accounts-filter").addEventListener("change", loadAccounts);
+  });
+
+  P.boot({
+    roles: ["staff"],
+    signinNote: "Staff only.",
+    onSignedIn: () => { $("app").hidden = false; showTab("home"); },
+    onSignedOut: () => { $("app").hidden = true; },
+  });
+})();

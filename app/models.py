@@ -239,3 +239,187 @@ class TaskingAlert(Base):
     last_error: Mapped[str | None] = mapped_column(String(256))
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     delivered_at: Mapped[datetime | None] = mapped_column(DateTime)
+
+
+# ---------------------------------------------------------------- web portal accounts
+# New tables only (no new columns on existing ones): the server builds its schema with create_all,
+# which adds missing tables to a live database but never alters existing ones.
+
+class PortalRole(str, enum.Enum):
+    agency_admin = "agency_admin"  # runs an agency's portal: officers, alert settings, API key
+    officer = "officer"            # hotlist and lookups for its agency
+    driver = "driver"              # a contributor: devices, earnings, payouts
+    staff = "staff"                # operator console (acts with the admin role)
+
+
+class Account(Base):
+    """A person who signs in to a web portal. Agency and driver accounts act for a User (the
+    agency's buyer record or the driver's contributor record); staff accounts act as admin."""
+    __tablename__ = "portal_accounts"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    email: Mapped[str] = mapped_column(String(320), unique=True)
+    name: Mapped[str | None] = mapped_column(String(128))
+    role: Mapped[PortalRole] = mapped_column(Enum(PortalRole))
+    user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id"), index=True)
+    password_hash: Mapped[str | None] = mapped_column(String(256))   # NULL until an invite is accepted
+    totp_secret: Mapped[str | None] = mapped_column(String(64))
+    totp_pending_secret: Mapped[str | None] = mapped_column(String(64))
+    totp_last_step: Mapped[int | None] = mapped_column(BigInteger)  # stops a code being used twice
+    failed_logins: Mapped[int] = mapped_column(Integer, default=0)
+    locked_until: Mapped[datetime | None] = mapped_column(DateTime)
+    pair_failures: Mapped[int] = mapped_column(Integer, default=0)
+    pair_window_start: Mapped[datetime | None] = mapped_column(DateTime)
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_by: Mapped[str | None] = mapped_column(String(32))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    last_login_at: Mapped[datetime | None] = mapped_column(DateTime)
+
+    user: Mapped[User | None] = relationship()
+    # Portals linked after the first one (see AccountPortal). The first is role/user_id above.
+    extra_portals: Mapped[list["AccountPortal"]] = relationship(
+        back_populates="account", cascade="all, delete-orphan", order_by="AccountPortal.created_at")
+
+
+class WebSession(Base):
+    """A signed-in browser. Only a hash of the cookie value is stored."""
+    __tablename__ = "portal_sessions"
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)  # sha256(cookie token)
+    account_id: Mapped[str] = mapped_column(ForeignKey("portal_accounts.id"), index=True)
+    csrf_token: Mapped[str] = mapped_column(String(64))
+    mfa_passed: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    expires_at: Mapped[datetime] = mapped_column(DateTime, index=True)
+
+    account: Mapped[Account] = relationship()
+
+
+class AccountToken(Base):
+    """One-time link to set a password: an invite, an admin reset, or a self-service reset."""
+    __tablename__ = "portal_account_tokens"
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)  # sha256(token)
+    account_id: Mapped[str] = mapped_column(ForeignKey("portal_accounts.id"), index=True)
+    kind: Mapped[str] = mapped_column(String(16))  # invite, reset
+    clear_mfa: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    expires_at: Mapped[datetime] = mapped_column(DateTime)
+    used_at: Mapped[datetime | None] = mapped_column(DateTime)
+
+
+class Device(Base):
+    """A paired camera. Each has its own API key, so one can be revoked without touching the others."""
+    __tablename__ = "devices"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    contributor_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    hardware_id: Mapped[str | None] = mapped_column(String(128))
+    name: Mapped[str] = mapped_column(String(64))
+    api_key_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    software_version: Mapped[str | None] = mapped_column(String(32))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime)
+    last_upload_at: Mapped[datetime | None] = mapped_column(DateTime)
+    last_jurisdiction: Mapped[str | None] = mapped_column(String(8))
+    uploads_24h_day: Mapped[str | None] = mapped_column(String(10))  # YYYY-MM-DD the counter below is for
+    uploads_24h: Mapped[int] = mapped_column(Integer, default=0)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime)
+
+
+class PairingRequest(Base):
+    """A device asking to be paired: it shows `code`, the driver types it into the driver portal,
+    and the device collects its own API key with the poll token."""
+    __tablename__ = "pairing_requests"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    code: Mapped[str] = mapped_column(String(16), index=True)
+    poll_token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    hardware_id: Mapped[str | None] = mapped_column(String(128))
+    software_version: Mapped[str | None] = mapped_column(String(32))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    expires_at: Mapped[datetime] = mapped_column(DateTime, index=True)
+    claimed_by: Mapped[str | None] = mapped_column(String(32))     # contributor user id
+    claimed_name: Mapped[str | None] = mapped_column(String(64))
+    claimed_at: Mapped[datetime | None] = mapped_column(DateTime)
+    device_id: Mapped[str | None] = mapped_column(String(32))      # set once the device has its key
+
+
+class AccountPortal(Base):
+    """One more portal an account can open with the same sign-in. An account's first portal is its
+    own role/user_id; each row here links another (for example a driver who is also an officer, or
+    staff who also drive). A new table rather than new columns, because the schema has no migrations."""
+    __tablename__ = "account_portals"
+    __table_args__ = (UniqueConstraint("account_id", "role", name="uq_account_portal_role"),)
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    account_id: Mapped[str] = mapped_column(ForeignKey("portal_accounts.id"), index=True)
+    role: Mapped[PortalRole] = mapped_column(Enum(PortalRole))
+    user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id"), index=True)
+    created_by: Mapped[str | None] = mapped_column(String(32))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+    account: Mapped[Account] = relationship(back_populates="extra_portals")
+
+# ---------------------------------------------------------------- phone-only camera setup
+
+class DriverHome(Base):
+    """The home state a driver gave at sign-up (sign-up is open only in launch states)."""
+    __tablename__ = "driver_homes"
+    user_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    state: Mapped[str] = mapped_column(String(8))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class SetupCode(Base):
+    """A pairing code the driver portal issued. The driver types it on the camera's setup page and the
+    camera redeems it for its own key (the reverse of PairingRequest, which a camera starts)."""
+    __tablename__ = "setup_codes"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    code: Mapped[str] = mapped_column(String(16), index=True)
+    contributor_id: Mapped[str] = mapped_column(String(32), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    expires_at: Mapped[datetime] = mapped_column(DateTime, index=True)
+    used_at: Mapped[datetime | None] = mapped_column(DateTime)
+    device_id: Mapped[str | None] = mapped_column(String(32))
+
+
+class CameraCheckin(Base):
+    """A camera on someone's home Wi-Fi saying where its setup page is. One row per camera, updated in
+    place. The portal shows it only to a driver calling from the same internet connection."""
+    __tablename__ = "camera_checkins"
+    hardware_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    public_ip: Mapped[str] = mapped_column(String(64), index=True)
+    lan_url: Mapped[str] = mapped_column(String(128))
+    software_version: Mapped[str | None] = mapped_column(String(32))
+    seen_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
+
+
+class CameraSetupLink(Base):
+    """A short-lived token that opens a paired camera's setup page (to change the hotspot). The portal
+    makes it for the camera's owner; the camera checks it with the server before showing the page."""
+    __tablename__ = "camera_setup_links"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    device_id: Mapped[str] = mapped_column(String(32), index=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    expires_at: Mapped[datetime] = mapped_column(DateTime)
+
+
+class RedeemFailure(Base):
+    """A wrong code typed on a camera's setup page, kept an hour for rate limiting by address."""
+    __tablename__ = "redeem_failures"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    public_ip: Mapped[str] = mapped_column(String(64), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
+
+
+class DeviceMetricDay(Base):
+    """A camera's own daily totals: distance driven, time on, time moving, time reading plates and
+    plates read (see dalpr-device device/metrics.py). No positions. The camera resends a day as it
+    grows; the server keeps the larger value of each field, so resends and retries are harmless."""
+    __tablename__ = "device_metric_days"
+    device_id: Mapped[str] = mapped_column(ForeignKey("devices.id"), primary_key=True)
+    day: Mapped[str] = mapped_column(String(10), primary_key=True, index=True)  # UTC YYYY-MM-DD
+    meters: Mapped[float] = mapped_column(Float, default=0.0)
+    online_s: Mapped[int] = mapped_column(Integer, default=0)
+    moving_s: Mapped[int] = mapped_column(Integer, default=0)
+    reading_s: Mapped[int] = mapped_column(Integer, default=0)
+    plates_confirmed: Mapped[int] = mapped_column(Integer, default=0)
+    plates_saved: Mapped[int] = mapped_column(Integer, default=0)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
