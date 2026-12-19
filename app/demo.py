@@ -355,3 +355,118 @@ def seed(db: Session, admin_email: str, seed_value: int = 4417) -> str:
                  f"Plates seen recently and not looked up yet (try a lookup): "
                  f"{', '.join([p for p, _ in regulars if p not in bought][:5])}.")
     return "\n".join(lines)
+
+
+def seed_driver(db: Session, email: str, seed_value: int = 1982) -> str:
+    """Adds a filled-in driver portal to EMAIL's sign-in: a demo driver record with two cameras, 30 days of
+    miles and hours, plate reads, earnings from the demo agency's lookups (some still held, some paid out
+    already) and one past payout. Needs seed-demo first (the earnings come from the demo agency)."""
+    if not allowed():
+        raise DemoError("refusing to seed demo data: this looks like production "
+                        "(set DALPR_STAGING=1 only on the staging stack)")
+    email = email.strip().lower()
+    acct = db.execute(select(Account).where(Account.email == email)).scalar_one_or_none()
+    if acct is None:
+        raise DemoError(f"no sign-in for {email} here; sign up or run seed-demo with it first")
+    if accounts.membership(acct, "driver") is not None:
+        raise DemoError(f"{email} already opens a driver portal; nothing changed")
+    agency = db.execute(select(User).where(User.email == AGENCY_EMAIL)).scalar_one_or_none()
+    if agency is None:
+        raise DemoError("run seed-demo first (the demo driver's earnings come from the demo agency)")
+
+    rng = random.Random(seed_value)
+    now = utcnow()
+    span_days = max(3, min(16, min(settings.default_retention_days, 21) - 3))
+    u = User(email=f"driver+{acct.id}@{DEMO_DOMAIN}", role=Role.contributor, api_key_hash=hash_key(new_api_key()),
+             payout_account_ref="acct_demo_payouts", created_at=now - timedelta(days=45))
+    db.add(u)
+    db.flush()
+    db.add(DriverHome(user_id=u.id, state="GA"))
+
+    devices = []
+    for j, cam in enumerate(["My car", "Truck"]):
+        d = Device(contributor_id=u.id, hardware_id=f"demo-me-{acct.id[:8]}-{j}", name=cam,
+                   api_key_hash=hash_key(new_api_key()), software_version="0.6.1",
+                   created_at=u.created_at + timedelta(days=1 + j * 12),
+                   last_seen_at=now - timedelta(minutes=rng.randrange(3, 30) if j == 0 else rng.randrange(600, 2000)),
+                   last_upload_at=now - timedelta(minutes=rng.randrange(5, 60)), last_jurisdiction="GA")
+        db.add(d)
+        db.flush()
+        devices.append(d)
+        for back in range(30):
+            if rng.random() < (0.15 if j == 0 else 0.55):
+                continue
+            online = rng.randrange(60, 300) * 60
+            moving = int(online * rng.uniform(0.6, 0.9))
+            plates = int(moving / 3600 * rng.uniform(140, 320))
+            db.add(DeviceMetricDay(device_id=d.id, day=(now - timedelta(days=back)).date().isoformat(),
+                                   meters=round(moving / 3600 * rng.uniform(22, 38) * 1609.344, 1), online_s=online,
+                                   moving_s=moving, reading_s=int(moving * rng.uniform(0.85, 0.98)),
+                                   plates_confirmed=plates, plates_saved=int(plates * rng.uniform(0.7, 0.9))))
+
+    sightings = []
+    for _ in range(240):
+        at = (now - timedelta(days=rng.randrange(0, span_days))).replace(
+            hour=rng.choice([7, 8, 12, 13, 16, 17, 18, 19]), minute=rng.randrange(60), second=0, microsecond=0
+        ) + timedelta(hours=5)
+        if at > now - timedelta(minutes=10):
+            at -= timedelta(days=1)
+        lat, lon = _point(rng)
+        s = Sighting(contributor_id=u.id, plate=_plate(rng, "GA"), plate_region="GA", observed_at=at, lat=lat, lon=lon,
+                     jurisdiction="GA", confidence=round(rng.uniform(0.81, 0.995), 3),
+                     client_report_id=f"demo-{new_id()[:16]}", created_at=at + timedelta(seconds=rng.randrange(20, 900)))
+        db.add(s)
+        sightings.append(s)
+    db.flush()
+
+    # The demo agency bought some of these reads: the driver's share is an earning, held for the hold period.
+    # Six more from last month (their reads already purged) were released and paid out.
+    from .models import Payout, PayoutStatus
+    q = pricing.quote()
+
+    def buy(plate, sighting_id, at):
+        p = Purchase(buyer_id=agency.id, plate=plate, purpose="law_enforcement",
+                     case_reference=f"GPD-26-0{rng.randrange(3800, 4470)}", price_cents=q.price_cents,
+                     platform_fee_cents=q.platform_fee_cents, contributor_pool_cents=q.contributor_pool_cents,
+                     payment_ref=f"ch_demo_{new_id()[:16]}", idempotency_key=f"demo-{new_id()[:20]}", created_at=at)
+        db.add(p)
+        db.flush()
+        db.add(PurchaseItem(purchase_id=p.id, sighting_id=sighting_id, contributor_id=u.id))
+        txn = new_id()
+        db.add(LedgerEntry(txn_id=txn, account=f"buyer:{agency.id}", amount_cents=-q.price_cents, kind="purchase",
+                           purchase_id=p.id, created_at=at))
+        db.add(LedgerEntry(txn_id=txn, account="platform:revenue", amount_cents=q.platform_fee_cents, kind="purchase",
+                           purchase_id=p.id, created_at=at))
+        db.add(LedgerEntry(txn_id=txn, account=f"contributor:{u.id}", amount_cents=q.contributor_pool_cents,
+                           kind="earning", purchase_id=p.id, created_at=at,
+                           available_at=at + timedelta(days=settings.earnings_hold_days)))
+        audit.record(db, action="purchase.completed", actor=agency, target=plate,
+                     detail={"purchase_id": p.id, "purpose": "law_enforcement", "case_reference": p.case_reference,
+                             "price_cents": q.price_cents, "demo_seed": True, "dated": at.isoformat(timespec="minutes")})
+
+    for s in rng.sample(sightings, 14):
+        buy(s.plate, s.id, min(s.observed_at + timedelta(hours=rng.uniform(1, 30)),
+                               now - timedelta(minutes=30)).replace(microsecond=0))
+    earned = q.contributor_pool_cents * 14
+    old = [(now - timedelta(days=40 - k * 3)).replace(microsecond=0) for k in range(6)]
+    for at in old:
+        buy(_plate(rng, "GA"), new_id(), at)
+    paid = q.contributor_pool_cents * len(old)
+    payout_at = now - timedelta(days=12)
+    payout = Payout(contributor_id=u.id, amount_cents=paid, status=PayoutStatus.paid,
+                    provider_ref=f"tr_demo_{new_id()[:16]}", created_at=payout_at)
+    db.add(payout)
+    db.flush()
+    txn = new_id()
+    db.add(LedgerEntry(txn_id=txn, account=f"contributor:{u.id}", amount_cents=-paid, kind="payout",
+                       payout_id=payout.id, created_at=payout_at))
+    db.add(LedgerEntry(txn_id=txn, account="cash:payouts", amount_cents=paid, kind="payout",
+                       payout_id=payout.id, created_at=payout_at))
+
+    accounts.link_portal(db, acct, PortalRole.driver, u.id)
+    audit.record(db, action="demo.seeded_driver", target=u.id,
+                 detail={"account": acct.id, "devices": len(devices), "sightings": len(sightings),
+                         "earned_cents": earned, "paid_cents": paid})
+    return (f"Driver portal added to {email}: 2 cameras, 30 days of miles and hours, {len(sightings)} plate reads, "
+            f"14 lookups of your reads (${earned / 100:.2f}, some still held) and one past payout "
+            f"(${paid / 100:.2f}). Reload the portal page and choose the driver portal.")

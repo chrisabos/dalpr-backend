@@ -28,3 +28,24 @@ def test_seed_refuses_production(Session, monkeypatch):
     monkeypatch.delenv("DALPR_STAGING", raising=False)
     with Session() as db, pytest.raises(demo.DemoError, match="production"):
         demo.seed(db, "chief@example.com")
+
+
+def test_seed_driver_adds_filled_driver_portal(Session, tmp_path, monkeypatch):
+    from app import accounts
+    from app.models import Account
+    monkeypatch.setattr(demo.settings, "photo_dir", str(tmp_path))
+    with Session() as db:
+        with pytest.raises(demo.DemoError, match="no sign-in"):
+            demo.seed_driver(db, "chief@example.com")
+        demo.seed(db, "chief@example.com")
+        out = demo.seed_driver(db, "Chief@example.com")
+        db.commit()
+        assert "Driver portal added" in out
+        acct = db.query(Account).filter_by(email="chief@example.com").one()
+        role, uid = accounts.membership(acct, "driver")
+        bal = services.contributor_balance(db, uid)
+        assert bal["total_cents"] > 0 and bal["pending_cents"] > 0
+        assert services.ledger_is_balanced(db)
+        assert audit.verify_chain(db) == (True, None)
+        with pytest.raises(demo.DemoError, match="already opens"):
+            demo.seed_driver(db, "chief@example.com")
