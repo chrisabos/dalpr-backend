@@ -36,6 +36,10 @@ class SightingIn(BaseModel):
     confidence: float | None = Field(default=None, ge=0, le=1)
     image_ref: str | None = Field(default=None, max_length=512)
     client_report_id: str | None = Field(default=None, max_length=64)
+    # False: the camera had no GPS lock when it saw the plate; lat/lon is its last known coordinate,
+    # gps_fix_age_s old at the time of the picture. Older cameras don't send these (= locked).
+    gps_locked: bool = True
+    gps_fix_age_s: float | None = Field(default=None, ge=0)
 
 
 class SightingBatch(BaseModel):

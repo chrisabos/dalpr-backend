@@ -37,8 +37,30 @@ def init_db(bind=None) -> None:
 
     bind = bind or engine
     Base.metadata.create_all(bind)
+    add_missing_columns(bind)
     if bind.dialect.name == "postgresql":
         apply_postgres_hardening(bind)
+
+
+# Columns added to existing tables after launch: (table, column, SQL type and default). create_all
+# only makes missing tables, so these are added here to databases made before them.
+ADDED_COLUMNS = [
+    ("sightings", "gps_locked", "BOOLEAN NOT NULL DEFAULT TRUE"),
+    ("sightings", "gps_fix_age_s", "FLOAT"),
+]
+
+
+def add_missing_columns(bind) -> None:
+    from sqlalchemy import inspect
+
+    insp = inspect(bind)
+    tables = set(insp.get_table_names())
+    with bind.begin() as conn:
+        for table, column, ddl in ADDED_COLUMNS:
+            if table in tables and column not in {c["name"] for c in insp.get_columns(table)}:
+                if bind.dialect.name == "sqlite":
+                    ddl = ddl.replace("TRUE", "1")
+                conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}"))
 
 
 HARDENING_SQL = os.path.join(os.path.dirname(__file__), "..", "sql", "postgres_hardening.sql")

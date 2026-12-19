@@ -284,6 +284,11 @@ that forbid it (currently ME, NH, AR) and within 2 km of their borders (`BLOCKED
 payouts by re-reporting); and sightings implying travel faster than `MAX_SPEED_KMH` between a contributor's reports are flagged,
 held out of sales, and queued for review (catches GPS spoofing).
 
+A camera with no GPS lock still uploads its reads, at its last known coordinate, with `gps_locked: false`
+and `gps_fix_age_s` (how old that coordinate was when the plate was seen). Both are stored and handed on
+with the sighting (purchase report, hotlist alert webhook and email, agency portal, operator console).
+Older cameras don't send them and count as locked. `db.ADDED_COLUMNS` adds the columns to existing databases at start-up.
+
 ## Safeguards built in
 - **Verified buyers only.** Buyers apply with organisation, licence and declared purposes. An admin approves
   specific purposes. Every lookup needs an approved purpose and a case reference. Suspension is instant.

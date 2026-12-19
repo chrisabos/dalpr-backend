@@ -11,6 +11,12 @@
 
   function clearPhotos() { while (objectUrls.length) URL.revokeObjectURL(objectUrls.pop()); }
 
+  function noLockText(age) {
+    const a = Number(age);
+    const old = age == null || !isFinite(a) ? "" : a < 90 ? ` from ${Math.round(a)} s before` : a < 5400 ? ` from ${Math.round(a / 60)} min before` : ` from ${Math.round(a / 3600)} h before`;
+    return `No GPS lock when seen. Location is the camera's last known position${old}.`;
+  }
+
   function sightingBlock(s, photoPath) {
     if (!s) return el("p", { class: "muted" }, "No sighting to show (none yet, or it has been purged).");
     const lat = Number(s.lat).toFixed(5), lon = Number(s.lon).toFixed(5);
@@ -19,6 +25,7 @@
       facts([
         ["Seen", when(s.observed_at)],
         ["Location", el("span", {}, `${lat}, ${lon} `, el("a", { href: map, target: "_blank", rel: "noopener noreferrer" }, "Open map"))],
+        ["GPS", s.gps_locked === false ? el("span", { class: "warn" }, noLockText(s.gps_fix_age_s)) : undefined],
         ["State", s.jurisdiction || ""],
         ["Read confidence", s.confidence == null ? undefined : `${Math.round(s.confidence * 100)}%`],
       ]));

@@ -81,7 +81,8 @@
           }, accept ? "secondary" : "danger");
           return el("tr", {}, el("td", {}, ago(s.uploaded_at)), el("td", {}, when(s.observed_at)),
             el("td", {}, el("span", { class: "plate" }, s.plate), s.plate_region ? el("div", { class: "muted small" }, s.plate_region) : null),
-            el("td", {}, s.jurisdiction, " ", P.link("map", () => { pendingFocus = { lat: s.lat, lon: s.lon }; showTab("map"); })),
+            el("td", {}, s.jurisdiction, " ", P.link("map", () => { pendingFocus = { lat: s.lat, lon: s.lon }; showTab("map"); }),
+              s.gps_locked === false ? el("div", { class: "warn small" }, s.gps_fix_age_s == null ? "no GPS lock" : `no GPS lock, last fix ${Math.round(s.gps_fix_age_s)} s old`) : null),
             el("td", {}, s.confidence == null ? "" : `${Math.round(s.confidence * 100)}%`),
             el("td", { class: "small" }, s.driver_email || s.contributor_id),
             el("td", { class: `status-${s.status}` }, label(s.status), s.reason ? el("div", { class: "muted small" }, label(s.reason)) : null),
