@@ -138,10 +138,21 @@
   async function loadDrivers() {
     try {
       const rows = await api("GET", "/v1/admin/contributors");
-      $("drivers-body").replaceChildren(P.table(["Email", "Joined", "Cameras", "Last seen", "Sightings kept", "Balance", "Payouts set up"],
-        rows.map((d) => el("tr", {}, el("td", {}, d.email), el("td", {}, when(d.created_at)), el("td", {}, String(d.devices)),
-          el("td", {}, ago(d.last_seen_at)), el("td", {}, String(d.sightings_kept)), el("td", {}, money(d.balance_cents)),
-          el("td", {}, d.payout_account_set ? "Yes" : "No"))), "No drivers yet."));
+      // Last 7 days from the cameras' own tallies. "Moving" is the share of hours on spent driving: a
+      // camera left running in a parked car shows many hours on and a low share (flagged).
+      const pct = (x) => (x == null ? "" : `${Math.round(x * 100)}%`);
+      $("drivers-body").replaceChildren(P.table(["Email", "Joined", "Cameras", "Last seen", "Hours on (7d)", "Moving (7d)",
+        "Miles (7d)", "Plates/hour reading (7d)", "Sightings kept", "Balance", "Payouts set up"],
+        rows.map((d) => {
+          const w = d.last_7_days || {};
+          const parked = w.hours_online >= 2 && w.moving_share != null && w.moving_share < 0.3;
+          return el("tr", {}, el("td", {}, d.email), el("td", {}, when(d.created_at)), el("td", {}, String(d.devices)),
+            el("td", {}, ago(d.last_seen_at)), el("td", {}, String(w.hours_online ?? 0)),
+            el("td", { class: parked ? "health-bad" : "", title: parked ? "Mostly on while parked" : "" }, pct(w.moving_share)),
+            el("td", {}, String(w.miles ?? 0)), el("td", {}, w.plates_per_reading_hour == null ? "" : String(w.plates_per_reading_hour)),
+            el("td", {}, String(d.sightings_kept)), el("td", {}, money(d.balance_cents)),
+            el("td", {}, d.payout_account_set ? "Yes" : "No"));
+        }), "No drivers yet."));
     } catch (e) { fail(e); }
   }
 

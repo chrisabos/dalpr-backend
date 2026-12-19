@@ -42,13 +42,17 @@
 
   async function loadHome() {
     try {
-      const [bal, devs] = await Promise.all([api("GET", "/v1/me/balance"), api("GET", "/v1/me/devices")]);
+      const [bal, devs, met] = await Promise.all([api("GET", "/v1/me/balance"), api("GET", "/v1/me/devices"),
+        api("GET", "/v1/me/metrics?days=7")]);
+      const week = met.last_7_days;
       const online = devs.devices.filter((d) => health(d)[1] === "health-ok").length;
       $("home-stats").replaceChildren(
         stat(money(bal.available_cents), "Ready to cash out"),
         stat(money(bal.pending_cents), "Held for a few days"),
         stat(money(bal.total_cents), "Total balance"),
-        stat(`${online} / ${devs.devices.length}`, "Cameras online", devs.devices.length && online < devs.devices.length ? "attention" : ""));
+        stat(`${online} / ${devs.devices.length}`, "Cameras online", devs.devices.length && online < devs.devices.length ? "attention" : ""),
+        stat(String(week.hours_online), "Hours on, last 7 days"),
+        stat(String(week.miles), "Miles driven, last 7 days"));
       const next = [];
       if (!devs.devices.length) next.push(el("li", {}, "Pair your first camera under ", P.link("Cameras", () => showTab("devices")), "."));
       if (profile && !profile.payout_account_set) next.push(el("li", {}, "Set up payouts under ", P.link("Payouts", () => showTab("payouts")), " so you can cash out."));
@@ -67,11 +71,15 @@
         el("p", { class: "warn" }, `Waiting for ${w.name || "the camera"} to finish pairing. Keep it on and online; this updates by itself.`)));
       if (r.waiting.length && !pollTimer) pollTimer = setInterval(loadDevices, 5000);
       if (!r.waiting.length && pollTimer) { clearInterval(pollTimer); pollTimer = null; }
-      $("devices-body").replaceChildren(P.table(["Name", "Status", "Last upload", "Plates today", "Last state", "Software", "Paired", ""],
+      $("devices-body").replaceChildren(P.table(["Name", "Status", "Last upload", "Plates today", "Miles (7 days)", "Hours on (7 days)", "Hours driving (7 days)", "Last state", "Software", "Paired", ""],
         r.devices.map((d) => {
           const [txt, cls] = health(d);
           return el("tr", {}, el("td", {}, d.name), el("td", { class: cls }, txt), el("td", {}, ago(d.last_upload_at)),
-            el("td", {}, String(d.uploads_today)), el("td", {}, d.last_state || ""), el("td", {}, d.software_version || ""),
+            el("td", {}, String(d.uploads_today)),
+            el("td", {}, d.metrics ? String(d.metrics.last_7_days.miles) : ""),
+            el("td", {}, d.metrics ? String(d.metrics.last_7_days.hours_online) : ""),
+            el("td", {}, d.metrics ? String(d.metrics.last_7_days.hours_moving) : ""),
+            el("td", {}, d.last_state || ""), el("td", {}, d.software_version || ""),
             el("td", {}, when(d.paired_at)),
             el("td", { class: "row-actions" },
               P.action("Hotspot", () => openSetupLink(d), "secondary"),

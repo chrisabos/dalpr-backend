@@ -508,8 +508,9 @@ def device_for_key(db: Session, key: str) -> Device | None:
     return dev if dev is not None and dev.revoked_at is None else None
 
 
-def device_view(d: Device) -> dict:
-    return {"device_id": d.id, "name": d.name, "hardware_id": d.hardware_id, "software_version": d.software_version,
+def device_view(d: Device, metrics: dict | None = None) -> dict:
+    """``metrics``: today / last 7 days / all time from app.metrics.summary, when the caller has them."""
+    return {"metrics": metrics, "device_id": d.id, "name": d.name, "hardware_id": d.hardware_id, "software_version": d.software_version,
             "paired_at": d.created_at, "last_seen_at": d.last_seen_at, "last_upload_at": d.last_upload_at,
             "last_state": d.last_jurisdiction,
             "uploads_today": d.uploads_24h if d.uploads_24h_day == utcnow().date().isoformat() else 0,

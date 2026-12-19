@@ -15,7 +15,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from . import accounts, audit, services, taskings
+from . import accounts, audit, metrics, services, taskings
 from .auth import current_user, get_db, hash_key, new_api_key, require_role
 from .config import settings
 from .db import utcnow
@@ -555,11 +555,12 @@ def driver_profile(user=Depends(contributor)):
 @router.get("/v1/me/devices")
 def my_devices(user=Depends(contributor), db: Session = Depends(get_db)):
     rows = db.execute(select(Device).where(Device.contributor_id == user.id, Device.revoked_at.is_(None))
-                      .order_by(Device.created_at)).scalars()
+                      .order_by(Device.created_at)).scalars().all()
+    m = metrics.summary(db, [d.id for d in rows])
     waiting = db.execute(select(PairingRequest).where(PairingRequest.claimed_by == user.id,
                                                       PairingRequest.device_id.is_(None),
                                                       PairingRequest.claimed_at > utcnow() - timedelta(hours=1))).scalars()
-    return {"devices": [accounts.device_view(d) for d in rows],
+    return {"devices": [accounts.device_view(d, m.get(d.id)) for d in rows],
             "waiting": [{"name": r.claimed_name, "claimed_at": r.claimed_at} for r in waiting]}
 
 
@@ -578,6 +579,16 @@ def _my_device(db: Session, user, device_id: str) -> Device:
     if d is None or d.contributor_id != user.id or d.revoked_at is not None:
         raise HTTPException(404, "device not found")
     return d
+
+
+@router.get("/v1/me/metrics")
+def my_metrics(days: int = 30, user=Depends(contributor), db: Session = Depends(get_db)):
+    """Miles, hours online and moving, and plates, for all this driver's cameras: totals and per day."""
+    days = min(max(days, 1), 366)
+    ids = list(db.scalars(select(Device.id).where(Device.contributor_id == user.id)))
+    return {"last_7_days": metrics.by_contributor(db, [user.id], 7).get(user.id, metrics.EMPTY),
+            "all_time": metrics.by_contributor(db, [user.id]).get(user.id, metrics.EMPTY),
+            "daily": metrics.daily(db, ids, days)}
 
 
 @router.patch("/v1/me/devices/{device_id}")
@@ -677,6 +688,15 @@ def setup_link_verify(body: SetupTokenIn, user=Depends(contributor), db: Session
     return {"ok": True}
 
 
+@router.post("/v1/device/metrics")
+def device_metrics(body: metrics.MetricsIn, user=Depends(contributor), db: Session = Depends(get_db)):
+    """A paired camera's daily miles driven, hours online/moving/reading and plates read (totals only)."""
+    device = getattr(user, "device", None)
+    if device is None:
+        raise HTTPException(403, "camera key required")
+    return {"ok": True, "days": metrics.record(db, device.id, body.days)}
+
+
 # ---------------------------------------------------------------- operator console extras
 
 @router.get("/v1/admin/overview")
@@ -729,6 +749,7 @@ def admin_contributors(_=Depends(admin), db: Session = Depends(get_db)):
     balances = dict(db.execute(select(LedgerEntry.account, func.sum(LedgerEntry.amount_cents))
                                .where(LedgerEntry.account.in_([f"contributor:{i}" for i in ids]))
                                .group_by(LedgerEntry.account)).all())
+    week, ever = metrics.by_contributor(db, ids, 7), metrics.by_contributor(db, ids)
     out = []
     for u in users:
         ds = devices.get(u.id, [])
@@ -737,8 +758,19 @@ def admin_contributors(_=Depends(admin), db: Session = Depends(get_db)):
                     "devices": len(ds), "last_seen_at": max(seen) if seen else None,
                     "sightings_kept": int(sightings.get(u.id, 0)),
                     "balance_cents": int(balances.get(f"contributor:{u.id}", 0) or 0),
-                    "payout_account_set": bool(u.payout_account_ref)})
+                    "payout_account_set": bool(u.payout_account_ref),
+                    "last_7_days": week.get(u.id, metrics.EMPTY), "all_time": ever.get(u.id, metrics.EMPTY)})
     return out
+
+
+@router.get("/v1/admin/contributors/{user_id}/metrics")
+def admin_contributor_metrics(user_id: str, days: int = 30, _=Depends(admin), db: Session = Depends(get_db)):
+    """One driver's daily miles and hours (for working out hourly pay), all their cameras."""
+    days = min(max(days, 1), 366)
+    ids = list(db.scalars(select(Device.id).where(Device.contributor_id == user_id)))
+    return {"user_id": user_id, "daily": metrics.daily(db, ids, days),
+            "by_device": {d.id: {"name": d.name, **v} for d in db.scalars(select(Device).where(Device.id.in_(ids)))
+                          for v in [metrics.totals(db, [d.id], days).get(d.id, metrics.EMPTY)]}}
 
 
 @router.post("/v1/admin/buyers/{user_id}/invite", status_code=201)

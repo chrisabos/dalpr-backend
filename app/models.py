@@ -407,3 +407,19 @@ class RedeemFailure(Base):
     id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
     public_ip: Mapped[str] = mapped_column(String(64), index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
+
+
+class DeviceMetricDay(Base):
+    """A camera's own daily totals: distance driven, time on, time moving, time reading plates and
+    plates read (see dalpr-device device/metrics.py). No positions. The camera resends a day as it
+    grows; the server keeps the larger value of each field, so resends and retries are harmless."""
+    __tablename__ = "device_metric_days"
+    device_id: Mapped[str] = mapped_column(ForeignKey("devices.id"), primary_key=True)
+    day: Mapped[str] = mapped_column(String(10), primary_key=True, index=True)  # UTC YYYY-MM-DD
+    meters: Mapped[float] = mapped_column(Float, default=0.0)
+    online_s: Mapped[int] = mapped_column(Integer, default=0)
+    moving_s: Mapped[int] = mapped_column(Integer, default=0)
+    reading_s: Mapped[int] = mapped_column(Integer, default=0)
+    plates_confirmed: Mapped[int] = mapped_column(Integer, default=0)
+    plates_saved: Mapped[int] = mapped_column(Integer, default=0)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
