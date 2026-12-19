@@ -32,6 +32,7 @@ services:
       ADMIN_API_KEY: ${ADMIN_API_KEY:?set in .env}
       RUN_JOBS: "1"
       PHOTO_DIR: /data/photos
+      PUBLIC_BASE_URL: https://${DOMAIN}   # for links in invite and password-reset emails
     volumes:
       # Plate photos (one per plate, deleted with their sighting by the retention purge).
       # Not in the nightly pg_dump backup on purpose: a photo should never outlive retention.

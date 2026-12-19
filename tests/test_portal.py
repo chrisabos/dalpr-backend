@@ -10,9 +10,11 @@ def test_portal_is_served_with_strict_headers(client):
     csp = r.headers["content-security-policy"]
     assert "script-src 'self'" in csp and "frame-ancestors 'none'" in csp and "unsafe-inline" not in csp
     assert r.headers["x-frame-options"] == "DENY"
-    for asset in ("portal.js", "portal.css"):
+    for asset in ("agency.js", "common.js", "portal.css", "driver/", "driver/driver.js", "admin/", "admin/admin.js"):
         a = client.get(f"/portal/{asset}")
-        assert a.status_code == 200 and "content-security-policy" in a.headers
+        assert a.status_code == 200 and "content-security-policy" in a.headers, asset
+    assert "Driver portal" in client.get("/portal/driver/").text
+    assert "Operator console" in client.get("/portal/admin/").text
     assert "content-security-policy" not in client.get("/health").headers  # API responses untouched
 
 
