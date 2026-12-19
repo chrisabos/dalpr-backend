@@ -32,7 +32,7 @@ def test_home_and_signin_pages_are_served_with_strict_headers(client):
     assert "script-src 'self'" in s.headers["content-security-policy"]
     assert client.get("/signin/signin.js").status_code == 200
     assert client.get("/signin", follow_redirects=False).headers["location"] == "/signin/"
-    assert client.get("/health").json() == {"ok": True}
+    assert client.get("/health").json() == {"ok": True, "staging": False}
 
 
 def test_single_portal_account_lists_one_portal(client, clock, Session):

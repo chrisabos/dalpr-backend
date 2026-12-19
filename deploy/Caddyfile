@@ -8,7 +8,10 @@
 	request_body {
 		max_size 5MB
 	}
-	reverse_proxy api:8000
+	# "prod-api" exists only on production's own network. Plain "api" is ambiguous here: Caddy is also on
+	# the shared alpr-edge network, where the staging stack's api container answers to "api" too, so
+	# production traffic could land on staging (seen 2026-12-19).
+	reverse_proxy prod-api:8000
 }
 
 # Staging: the separate alpr-staging stack (docker-compose.staging.yml), same certificate, port 8443.
