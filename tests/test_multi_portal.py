@@ -149,3 +149,23 @@ def test_every_page_footer_names_the_operator(client):
         r = client.get(path)
         assert r.status_code == 200, path
         assert "Distributed ALPR, operated by Bos Projects LLC" in r.text, path
+
+
+def test_operator_links_staff_to_their_existing_driver_record(client, clock, Session):
+    # A driver record from `python -m device register --email` has no sign-in. When staff with the same
+    # email get the driver portal, it opens that record (and its cameras), not a new empty one.
+    with Session() as db:
+        u = User(email="owner@example.com", role=Role.contributor, api_key_hash=hash_key(new_api_key()))
+        db.add(u)
+        db.flush()
+        driver_uid = u.id
+        a = accounts.create_account(db, email="owner@example.com", role=accounts.PortalRole.staff, user_id=None,
+                                    password=PW)
+        db.commit()
+        acct_id = a.id
+    r = client.post(f"/v1/admin/accounts/{acct_id}/portals", json={"portal": "driver"}, headers=ADMIN)
+    assert r.status_code == 201, r.text
+    with Session() as db:
+        acct = db.get(accounts.Account, acct_id)
+        assert accounts.membership(acct, "driver") == (accounts.PortalRole.driver, driver_uid)
+        assert db.query(User).filter(User.role == Role.contributor).count() == 1
