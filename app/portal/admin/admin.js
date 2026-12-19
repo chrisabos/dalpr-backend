@@ -214,7 +214,7 @@
             })] : null])),
           el("td", {}, a.organization_name || ""), el("td", {}, !a.active ? "Turned off" : a.invite_pending ? "Invite sent" : "Active"),
           el("td", {}, a.mfa_enabled ? "On" : "Off"), el("td", {}, when(a.last_login_at)),
-          el("td", { class: "row-actions" }, a.account_id === me ? el("span", { class: "muted" }, "You") : [
+          el("td", { class: "row-actions" }, a.account_id === me ? [el("span", { class: "muted" }, "You"), " ", linkBtn(a, "driver", "Add driver portal")] : [
             a.active ? P.action("Turn off", async () => {
               if (!window.confirm(`Turn off ${a.email}?`)) return;
               await api("POST", `/v1/admin/accounts/${a.account_id}/deactivate`); loadAccounts();
