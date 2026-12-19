@@ -267,21 +267,51 @@ window.Portal = (() => {
       el("p", { class: "small" }, link("Sign out", signOut)));
   }
 
-  function wrongPortal(s) {
-    const names = { "/portal/": "agency portal", "/portal/driver/": "driver portal", "/portal/admin/": "operator console" };
-    authCard(el("h1", {}, "Wrong portal"),
-      el("p", {}, `${s.account.email} signs in to the ${names[s.portal] || "other portal"}.`),
-      el("p", {}, el("a", { href: s.portal }, `Go to the ${names[s.portal] || "right portal"}`), " · ", link("Sign out", signOut)));
+  // ------------------------------------------------------------------ portals
+
+  const portalsOf = (s) => (s.account.portals && s.account.portals.length ? s.account.portals
+    : [{ portal: "agency", path: s.portal, name: "Portal", role: s.account.role }]);
+  const roleNames = { agency_admin: "administrator", officer: "officer", driver: "driver", staff: "staff" };
+
+  // Lists every portal this sign-in opens. Used by the sign-in page and when a portal isn't linked.
+  function chooser(s, heading, note) {
+    authCard(el("h1", {}, heading),
+      el("p", { class: "muted" }, note || `Signed in as ${s.account.email}. Your account opens:`),
+      el("ul", { class: "portal-list" }, portalsOf(s).map((p) => el("li", {},
+        el("a", { class: "portal-choice", href: p.path }, el("strong", {}, p.name),
+          el("span", { class: "muted small" }, p.portal === "agency" && s.organization
+            ? `${s.organization.organization_name} · ${label(roleNames[p.role] || p.role)}` : label(roleNames[p.role] || p.role)))))),
+      el("p", { class: "small" }, link("Sign out", signOut)));
+  }
+
+  // "Switch to" links in the header when the account opens more than one portal.
+  function switcher(s) {
+    const who = $("who");
+    let nav = $("portal-switch");
+    const others = portalsOf(s).filter((p) => p.portal !== cfg.portal);
+    if (!others.length) { if (nav) nav.remove(); return; }
+    if (!nav) { nav = el("nav", { id: "portal-switch", class: "switch", "aria-label": "Your other portals" }); who.insertBefore(nav, $("signout")); }
+    nav.replaceChildren("Switch to ", ...others.flatMap((p, i) => [i ? " · " : "", el("a", { href: p.path }, p.name)]));
   }
 
   function route(s) {
     session = s;
     if (s.stage === "mfa") return showMfa();
     if (s.stage === "mfa_setup") return showMfaSetup();
-    if (!cfg.roles.includes(s.account.role)) return wrongPortal(s);
+    const mine = portalsOf(s);
+    if (!cfg.portal) {
+      // The shared sign-in page: go straight to the only portal, or let the person pick.
+      if (mine.length === 1) { location.replace(mine[0].path); return; }
+      return chooser(s, "Choose a portal");
+    }
+    if (!mine.some((p) => p.portal === cfg.portal)) {
+      return chooser(s, "Not linked to this portal",
+        `${s.account.email} isn't linked to the ${cfg.name || "this portal"}. Your account opens:`);
+    }
     $("auth").hidden = true;
     $("who").hidden = false;
     $("who-name").textContent = s.account.name || s.account.email;
+    switcher(s);
     resetIdle();
     cfg.onSignedIn(s);
   }
@@ -313,7 +343,9 @@ window.Portal = (() => {
     drawMfa();
     box.replaceChildren(
       el("div", { class: "card" }, el("h2", {}, "Your account"),
-        facts([["Email", a.email], ["Name", a.name || ""], ["Role", label(a.role)], ["Last sign-in", when(a.last_login_at)]])),
+        facts([["Email", a.email], ["Name", a.name || ""],
+          ["Portals", portalsOf(s).map((p) => `${p.name} (${roleNames[p.role] || p.role})`).join(", ")],
+          ["Last sign-in", when(a.last_login_at)]])),
       el("div", { class: "card" }, el("h2", {}, "Two-step sign-in"), mfaPart),
       el("div", { class: "card" }, el("h2", {}, "Change password"),
         form([
@@ -330,13 +362,26 @@ window.Portal = (() => {
 
   function boot(options) {
     cfg = options;
+    // Which portal this page is: agency, driver or admin. None means the shared sign-in page.
+    if (cfg.portal === undefined && cfg.roles) {
+      cfg.portal = cfg.roles.includes("staff") ? "admin" : cfg.roles.includes("driver") ? "driver" : "agency";
+    }
+    cfg.name = cfg.name || { agency: "agency portal", driver: "driver portal", admin: "operator console" }[cfg.portal];
     document.addEventListener("DOMContentLoaded", async () => {
-      $("signout").addEventListener("click", signOut);
+      if ($("signout")) $("signout").addEventListener("click", signOut);
       // Invite and reset links carry their token after "#", so it never reaches a server log.
       const m = /^#(invite|reset)=([A-Za-z0-9_-]+)$/.exec(location.hash);
       if (m) {
         history.replaceState(null, "", location.pathname);
         return showSetPassword(m[2], m[1]);
+      }
+      // Links from the home page open sign-up straight away.
+      if (location.hash === "#signup" && cfg.signup) {
+        history.replaceState(null, "", location.pathname);
+        try {
+          const s = await api("GET", "/v1/auth/me", undefined, { quiet401: true });
+          return route(s);
+        } catch (_) { return cfg.signup.show(); }
       }
       try {
         route(await api("GET", "/v1/auth/me", undefined, { quiet401: true }));

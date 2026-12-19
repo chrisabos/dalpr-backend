@@ -189,8 +189,18 @@
     try {
       const rows = await api("GET", `/v1/admin/accounts?${q({ role: $("accounts-filter").value })}`);
       const me = P.session.account.account_id;
-      $("accounts-body").replaceChildren(P.table(["Email", "Name", "Role", "Agency", "Status", "Authenticator", "Last sign-in", ""],
-        rows.map((a) => el("tr", {}, el("td", {}, a.email), el("td", {}, a.name || ""), el("td", {}, label(a.role)),
+      const has = (a, k) => (a.portals || []).some((p) => p.portal === k);
+      const linkBtn = (a, k, text) => has(a, k) ? null : P.action(text, async () => {
+        if (!window.confirm(`Let ${a.email} open the ${k === "admin" ? "operator console" : "driver portal"} with the same sign-in?`)) return;
+        await api("POST", `/v1/admin/accounts/${a.account_id}/portals`, { portal: k }); loadAccounts();
+      }, "secondary");
+      $("accounts-body").replaceChildren(P.table(["Email", "Name", "Portals", "Agency", "Status", "Authenticator", "Last sign-in", ""],
+        rows.map((a) => el("tr", {}, el("td", {}, a.email), el("td", {}, a.name || ""),
+          el("td", {}, (a.portals && a.portals.length ? a.portals : [{ portal: a.role, role: a.role }]).map((p, i) => [i ? ", " : "",
+            label(p.role), (a.portals || []).length > 1 && a.account_id !== me ? [" ", P.link("remove", async () => {
+              if (!window.confirm(`Remove ${label(p.role)} from ${a.email}? Their other portals keep working.`)) return;
+              try { await api("DELETE", `/v1/admin/accounts/${a.account_id}/portals/${p.portal}`); loadAccounts(); } catch (e) { fail(e); }
+            })] : null])),
           el("td", {}, a.organization_name || ""), el("td", {}, !a.active ? "Turned off" : a.invite_pending ? "Invite sent" : "Active"),
           el("td", {}, a.mfa_enabled ? "On" : "Off"), el("td", {}, when(a.last_login_at)),
           el("td", { class: "row-actions" }, a.account_id === me ? el("span", { class: "muted" }, "You") : [
@@ -198,6 +208,7 @@
               if (!window.confirm(`Turn off ${a.email}?`)) return;
               await api("POST", `/v1/admin/accounts/${a.account_id}/deactivate`); loadAccounts();
             }, "danger") : P.action("Turn on", async () => { await api("POST", `/v1/admin/accounts/${a.account_id}/reactivate`); loadAccounts(); }, "secondary"),
+            linkBtn(a, "driver", "Add driver portal"), linkBtn(a, "admin", "Add console"),
             P.action("Reset sign-in", async () => {
               if (!window.confirm(`Reset ${a.email}? They're signed out and get a link to set a new password and authenticator.`)) return;
               const r = await api("POST", `/v1/admin/accounts/${a.account_id}/reset`, { clear_mfa: true });
