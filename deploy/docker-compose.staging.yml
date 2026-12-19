@@ -37,6 +37,7 @@ services:
     environment:
       # Same safety checks as production, so staging catches a config that production would refuse.
       APP_ENV: production
+      DALPR_STAGING: "1"   # marks this stack as staging (python -m app.cli seed-demo refuses to run without it)
       DATABASE_URL: postgresql+psycopg://alpr:${POSTGRES_PASSWORD}@db:5432/alpr
       ADMIN_API_KEY: ${ADMIN_API_KEY:?set in .env}
       RUN_JOBS: "1"
