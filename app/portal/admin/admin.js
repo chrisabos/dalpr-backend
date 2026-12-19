@@ -1,4 +1,4 @@
-// Operator console: verify agencies, review flagged sightings, suppress plates, refunds, drivers,
+// Operator console: scan heat map, latest plates, verify agencies, review flagged sightings, suppress plates, refunds, drivers,
 // finance, the audit log and portal accounts. Screens over the existing /v1/admin API.
 "use strict";
 
@@ -12,7 +12,7 @@
 
   function onTab(name) {
     while (objectUrls.length) URL.revokeObjectURL(objectUrls.pop());
-    const load = { home: loadHome, agencies: loadAgencies, flagged: loadFlagged, suppress: loadSuppressed,
+    const load = { home: loadHome, map: loadMap, recent: loadRecent, agencies: loadAgencies, flagged: loadFlagged, suppress: loadSuppressed,
                    purchases: () => loadPurchases(""), drivers: loadDrivers, finance: loadFinance, audit: () => loadAudit({}),
                    accounts: loadAccounts, account: () => P.accountPanel($("tab-account")) }[name];
     if (load) load();
@@ -27,9 +27,67 @@
       $("home-stats").replaceChildren(
         stat(o.buyers_pending, "Agencies waiting", "agencies", o.buyers_pending > 0),
         stat(o.flagged_sightings, "Flagged sightings", "flagged", o.flagged_sightings > 0),
-        stat(o.sightings_24h, "Sightings, last 24 h"), stat(o.purchases_24h, "Lookups, last 24 h", "purchases"),
+        stat(o.sightings_24h, "Sightings, last 24 h", "recent"), stat(o.purchases_24h, "Lookups, last 24 h", "purchases"),
         stat(o.drivers, "Drivers", "drivers"), stat(o.devices_seen_24h, "Cameras seen, last 24 h"),
         stat(o.active_taskings, "Active hotlist entries"));
+    } catch (e) { fail(e); }
+  }
+
+  // ------------------------------------------------------------------ scan map
+
+  let scanMap = null, statesLoaded = false, pendingFocus = null;
+
+  async function loadMap() {
+    if (!scanMap) scanMap = window.ScanMap.create($("scanmap"));
+    scanMap.resize();  // the tab was hidden, so the canvas had no size yet
+    const days = $("map-days").value;
+    try {
+      if (!statesLoaded) { scanMap.setStates(await api("GET", "/v1/admin/map/states")); statesLoaded = true; }
+      const m = await api("GET", `/v1/admin/sightings/heatmap?days=${days}`);
+      scanMap.setCells(m.cells, m.digits);
+      const range = $("map-days").selectedOptions[0].textContent.toLowerCase();
+      $("map-summary").textContent = m.total
+        ? `${m.total.toLocaleString()} scan${m.total === 1 ? "" : "s"} in ${m.cells.length.toLocaleString()} place${m.cells.length === 1 ? "" : "s"}, ${range}.`
+          + (m.truncated ? " Only the busiest places are shown." : "")
+        : `No scans ${range === "everything kept" ? "kept" : range}.`;
+      $("map-legend-max").textContent = m.total ? `(busiest 110 m square: ${scanMap.maxCount().toLocaleString()})` : "";
+      if (pendingFocus) { scanMap.focus(pendingFocus.lat, pendingFocus.lon); pendingFocus = null; }
+      else { scanMap.clearPin(); scanMap.fit(); }
+      const top = [...m.cells].sort((a, b) => b[2] - a[2]).slice(0, 10);
+      $("map-table").replaceChildren(P.table(["Scans", "Place (lat, lon)", ""],
+        top.map(([lat, lon, n]) => el("tr", {}, el("td", {}, n.toLocaleString()),
+          el("td", {}, `${lat.toFixed(m.digits)}, ${lon.toFixed(m.digits)}`),
+          el("td", {}, P.link("Show on map", () => { scanMap.focus(lat, lon); $("scanmap").scrollIntoView({ block: "center" }); })))),
+        "No scans in this time."));
+    } catch (e) { fail(e); }
+  }
+
+  // ------------------------------------------------------------------ latest plates
+
+  async function loadRecent() {
+    try {
+      const rows = await api("GET", "/v1/admin/sightings/recent?limit=10");
+      $("recent-body").replaceChildren(P.table(["Uploaded", "Seen", "Plate", "Where", "Confidence", "Driver", "Status", "Photo", ""],
+        rows.map((s) => {
+          const photoCell = el("td", {}, s.photo_url ? P.action("Show photo", async (btn) => {
+            const url = URL.createObjectURL(await api("GET", s.photo_url));
+            objectUrls.push(url);
+            btn.replaceWith(el("img", { class: "photo", src: url, alt: `Photo of ${s.plate}` }));
+          }, "secondary") : el("span", { class: "muted" }, "none"));
+          const review = (accept) => P.action(accept ? "Accept" : "Reject", async () => {
+            if (!accept && !window.confirm(`Reject this read of ${s.plate}? It won't be sold or paid.`)) return;
+            await api("POST", `/v1/admin/sightings/${s.id}/review`, { accept });
+            notify(`Read of ${s.plate} ${accept ? "accepted" : "rejected"}.`); loadRecent();
+          }, accept ? "secondary" : "danger");
+          return el("tr", {}, el("td", {}, ago(s.uploaded_at)), el("td", {}, when(s.observed_at)),
+            el("td", {}, el("span", { class: "plate" }, s.plate), s.plate_region ? el("div", { class: "muted small" }, s.plate_region) : null),
+            el("td", {}, s.jurisdiction, " ", P.link("map", () => { pendingFocus = { lat: s.lat, lon: s.lon }; showTab("map"); })),
+            el("td", {}, s.confidence == null ? "" : `${Math.round(s.confidence * 100)}%`),
+            el("td", { class: "small" }, s.driver_email || s.contributor_id),
+            el("td", { class: `status-${s.status}` }, label(s.status), s.reason ? el("div", { class: "muted small" }, label(s.reason)) : null),
+            photoCell,
+            el("td", { class: "row-actions" }, s.status !== "accepted" ? review(true) : null, s.status !== "rejected" ? review(false) : null));
+        }), "No plates uploaded yet."));
     } catch (e) { fail(e); }
   }
 
@@ -241,6 +299,11 @@
   document.addEventListener("DOMContentLoaded", () => {
     showTab = P.tabs(onTab);
     $("agency-filter").addEventListener("change", loadAgencies);
+    $("map-days").addEventListener("change", loadMap);
+    $("map-zoom-in").addEventListener("click", () => scanMap && scanMap.zoom(2));
+    $("map-zoom-out").addEventListener("click", () => scanMap && scanMap.zoom(0.5));
+    $("map-fit").addEventListener("click", () => { if (scanMap) { scanMap.clearPin(); scanMap.fit(); } });
+    $("recent-refresh").addEventListener("click", loadRecent);
     $("suppress-form").addEventListener("submit", suppress);
     $("purchase-search").addEventListener("submit", (ev) => { ev.preventDefault(); loadPurchases(ev.target.plate.value.trim()); });
     $("audit-form").addEventListener("submit", (ev) => { ev.preventDefault(); loadAudit({ target: ev.target.target.value.trim(), actor_id: ev.target.actor_id.value.trim() }); });
