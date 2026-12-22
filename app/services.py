@@ -9,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
-from . import audit, geo, jurisdiction, payments, photos, pricing
+from . import audit, geo, jurisdiction, payments, photos, pricing, training
 from .config import settings
 from .db import utcnow
 from .models import (
@@ -269,6 +269,7 @@ def upload_photo(db: Session, contributor: User, sighting_id: str, data: bytes) 
         result, faces_blurred = photos.attach(db, s, data)
     except photos.PhotoError as e:
         raise ServiceError(e.status, e.code, e.message)
+    training.collect(db, s)
     if faces_blurred:
         # The device should have blurred these already: record it so old or modified devices show up.
         audit.record(db, action="sighting.photo_faces_blurred", actor=contributor, target=s.plate,
@@ -389,6 +390,7 @@ def contributor_earnings(db: Session, contributor_id: str, limit: int = 100) -> 
 def purge_expired(db: Session, actor: User | None = None, now: datetime | None = None) -> dict:
     """Delete sightings past their jurisdiction's retention period. Ledger & audit rows are kept."""
     now = now or utcnow()
+    training.collect_missing(db)  # the images outlive the sightings; nothing else does
     counts: dict[str, int] = {}
     codes = [c for (c,) in db.execute(select(Sighting.jurisdiction).distinct())]
     photo_files = []
@@ -406,6 +408,8 @@ def purge_expired(db: Session, actor: User | None = None, now: datetime | None =
         photos.delete_file(ref)
     db.flush()
     orphans = photos.sweep_orphans(db)
+    training.unlink_purged(db)
+    training.sweep_orphans(db)
     audit.record(db, action="retention.purge", actor=actor,
                  detail={"deleted_by_jurisdiction": counts, "photos_deleted": len(photo_files) + orphans})
     db.flush()

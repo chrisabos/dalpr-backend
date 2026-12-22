@@ -117,6 +117,20 @@ class Sighting(Base):
     )
 
 
+class TrainingImage(Base):
+    """A plate photo kept past retention to train the plate reader (app/training.py). Deliberately has no
+    time, place or driver: only the image (a file named by ``id``) and the text staff typed for it."""
+    __tablename__ = "training_images"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    # Set only while the sighting exists; the retention purge clears it.
+    sighting_id: Mapped[str | None] = mapped_column(String(32), unique=True)
+    plate: Mapped[str | None] = mapped_column(String(16), index=True)  # the label; None = not labeled yet
+    plate_region: Mapped[str | None] = mapped_column(String(8))
+    # Deleted by staff while its sighting still exists: the row stays (without a file) until the purge, so
+    # the image isn't collected again.
+    deleted: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+
+
 class SuppressedPlate(Base):
     """Plates that are never sold: e.g. protected persons, opt-outs, court orders."""
     __tablename__ = "suppressed_plates"

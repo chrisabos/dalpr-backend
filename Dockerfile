@@ -6,7 +6,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY app ./app
 COPY sql ./sql
 COPY jurisdiction_rules.example.json ./
-RUN useradd --system --uid 10001 alpr && mkdir -p /data/photos && chown alpr /data/photos && chmod 700 /data/photos
+RUN useradd --system --uid 10001 alpr && mkdir -p /data/photos /data/training && chown alpr /data/photos /data/training && chmod 700 /data/photos /data/training
 USER alpr
 EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=5s CMD python -c "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8000/health')"

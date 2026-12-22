@@ -41,9 +41,11 @@ services:
       ADMIN_API_KEY: ${ADMIN_API_KEY:?set in .env}
       RUN_JOBS: "1"
       PHOTO_DIR: /data/photos
+      TRAINING_DIR: /data/training
       PUBLIC_BASE_URL: ${PUBLIC_URL:-https://localhost:8443}   # for links in invite and password-reset emails
     volumes:
       - photos:/data/photos
+      - training:/data/training   # images kept past retention to train the reader (app/training.py)
     networks:
       default:
       edge:
@@ -58,4 +60,5 @@ networks:
 
 volumes:
   photos:
+  training:
   pgdata:

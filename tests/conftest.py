@@ -116,6 +116,14 @@ def photo_dir(tmp_path, monkeypatch):
     return d
 
 
+@pytest.fixture(autouse=True)
+def training_dir(tmp_path, monkeypatch):
+    from app.config import settings
+    d = tmp_path / "training"
+    monkeypatch.setattr(settings, "training_dir", str(d))
+    return d
+
+
 def jpeg(tag: bytes = b"x", size: int = 0) -> bytes:
     """A real 320x192 JPEG whose colour depends on ``tag``. ``size`` > 0 gives junk of that length
     that only passes the cheap SOI/EOI check (for the size-limit test)."""

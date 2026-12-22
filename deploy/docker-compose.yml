@@ -32,11 +32,13 @@ services:
       ADMIN_API_KEY: ${ADMIN_API_KEY:?set in .env}
       RUN_JOBS: "1"
       PHOTO_DIR: /data/photos
+      TRAINING_DIR: /data/training
       PUBLIC_BASE_URL: https://${DOMAIN}   # for links in invite and password-reset emails
     volumes:
       # Plate photos (one per plate, deleted with their sighting by the retention purge).
       # Not in the nightly pg_dump backup on purpose: a photo should never outlive retention.
       - photos:/data/photos
+      - training:/data/training   # images kept past retention to train the reader (app/training.py)
     # Not published either: Caddy proxies to it, by the name prod-api (see Caddyfile).
     networks:
       default:
@@ -69,6 +71,7 @@ networks:
 
 volumes:
   photos:
+  training:
   pgdata:
   caddy_data:
   caddy_config:
