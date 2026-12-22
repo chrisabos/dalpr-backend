@@ -35,6 +35,20 @@ def test_home_and_signin_pages_are_served_with_strict_headers(client):
     assert client.get("/health").json() == {"ok": True, "staging": False}
 
 
+def test_transparency_page_is_served_and_matches_the_published_limits(client):
+    from app.config import Settings
+
+    r = client.get("/transparency/")
+    assert r.status_code == 200 and "frame-ancestors 'none'" in r.headers["content-security-policy"]
+    assert client.get("/transparency", follow_redirects=False).headers["location"] == "/transparency/"
+    assert 'href="/transparency/"' in client.get("/").text
+    s, text = Settings(), " ".join(r.text.split())
+    assert f"{s.default_retention_days} days, then deleted" in text
+    assert f"stop collecting at {s.training_max_images:,} images" in text
+    assert f"for {s.tasking_min_days} to {s.tasking_max_days} days" in text
+    assert f"once every {s.tasking_alert_cooldown_minutes} minutes" in text
+
+
 def test_single_portal_account_lists_one_portal(client, clock, Session):
     make_driver(Session, "solo@example.com")
     b = signin(client, clock, "solo@example.com")

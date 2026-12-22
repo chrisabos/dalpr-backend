@@ -55,3 +55,23 @@ h3 { font-size: 18px; margin: 0 0 6px; }
   .two { gap: 40px; }
   .hero { padding: 48px 0 40px; }
 }
+
+/* Transparency report (transparency/) */
+.report .hero { padding: 48px 0 40px; }
+.report .hero p:last-child { margin-bottom: 0; }
+.report table { width: 100%; border-collapse: collapse; background: #fff; border: 1px solid var(--line); margin: 0 0 16px; }
+.report th, .report td { text-align: left; vertical-align: top; padding: 10px 12px; border-top: 1px solid var(--line); }
+.report thead th { font-size: 14px; color: var(--muted); font-weight: 600; }
+.report tbody th { font-weight: 600; }
+.report .stack tbody th { width: 22%; }
+.report .stack td:last-child { width: 30%; }
+.report .band .wrap > p { max-width: 720px; }
+.report .wrap > :last-child, .report .two > div > :last-child { margin-bottom: 0; }
+/* A fact or promise nobody has confirmed yet. None of these may be left when the page is published. */
+mark { background: #ffe9a8; color: var(--ink); padding: 1px 5px; border-radius: 4px; }
+@media (max-width: 800px) {
+  .report .stack thead { display: none; }
+  .report .stack tr { display: block; padding: 10px 12px; border-top: 1px solid var(--line); }
+  .report .stack tbody th, .report .stack td, .report .stack td:last-child { display: block; width: auto; border: 0; padding: 2px 0; }
+  .report .stack td:last-child { color: var(--muted); }
+}
