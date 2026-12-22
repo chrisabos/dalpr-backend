@@ -7,6 +7,8 @@ back to "default". Supported keys:
   retention_days    int    purge sightings captured here after N days
   allowed_purposes  list   purposes for which sightings captured here may be sold
   buyer_allowed     bool   buyers based here may purchase
+  training_images   bool   keep photos captured here for training past retention (default: only where
+                           retention_days isn't shorter than the default)
   tasking_allowed   bool   police taskings may be created by agencies here / matched on sightings captured here
   tasking_reasons   list   reason categories allowed (None = all platform reasons)
   tasking_sources   list   hotlist sources allowed (None = all platform sources)
@@ -27,6 +29,7 @@ _DEFAULTS = {
     "retention_days": None,
     "allowed_purposes": None,  # None = any purpose approved for the buyer
     "buyer_allowed": True,
+    "training_images": None,
     "tasking_allowed": True,
     "tasking_reasons": None,
     "tasking_sources": None,

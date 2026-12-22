@@ -27,6 +27,7 @@
       <button type="button" data-tab="home" class="active">Overview</button>
       <button type="button" data-tab="map">Scan map</button>
       <button type="button" data-tab="recent">Latest plates</button>
+      <button type="button" data-tab="training">Training images</button>
       <button type="button" data-tab="agencies">Agencies</button>
       <button type="button" data-tab="flagged">Flagged sightings</button>
       <button type="button" data-tab="suppress">Suppressed plates</button>
@@ -80,6 +81,40 @@
         <p class="muted">The newest reads from every camera, whatever their status. Opening this list and each photo is logged. Reject a misread so it's never sold or paid.</p>
         <div id="recent-body"></div>
       </div>
+    </section>
+
+    <section id="tab-training" class="tab" hidden>
+      <div class="card">
+        <div class="row">
+          <h2>Type the plate you see</h2>
+          <label class="inline">Show <select id="training-filter">
+            <option value="todo" selected>Images to label</option><option value="done">Already labeled</option>
+          </select></label>
+        </div>
+        <p id="training-progress" class="muted">Loading&hellip;</p>
+        <div id="training-item" hidden>
+          <canvas id="training-zoom" class="training-zoom" width="960" height="480" role="img" aria-label="Close-up of the plate"></canvas>
+          <form id="training-form" class="grid">
+            <label>Plate <input name="plate" class="plate-entry" required minlength="2" maxlength="16" spellcheck="false" autocomplete="off" autocapitalize="characters"></label>
+            <label>State on the plate (optional) <input name="region" maxlength="2" pattern="[A-Za-z]{2}" title="Two letters, such as GA" spellcheck="false" autocomplete="off" autocapitalize="characters" placeholder="GA"></label>
+            <div class="wide actions">
+              <button type="submit">Save and next</button>
+              <button id="training-skip" type="button" class="secondary">Skip</button>
+              <button id="training-back" type="button" class="secondary">Back</button>
+              <button id="training-delete" type="button" class="danger">Can't read it, delete</button>
+            </div>
+          </form>
+          <p id="training-guess" class="muted small"></p>
+          <p class="muted small">Whole photo:</p>
+          <img id="training-photo" class="photo" alt="Whole photo">
+        </div>
+      </div>
+      <div class="card">
+        <h2>Download for training</h2>
+        <p class="muted">A zip of every labeled image, with the plates in train.csv and val.csv. About 15% of plates go to val.csv, for checking the new model, and no plate is in both.</p>
+        <a class="button" href="/v1/admin/training/export" download>Download labeled images</a>
+      </div>
+      <p class="muted small">These images are kept after the 21 days, until you delete them. The place, time, driver and camera's read are deleted on schedule with the sighting. Viewing, labeling and downloading are logged.</p>
     </section>
 
     <section id="tab-agencies" class="tab" hidden>

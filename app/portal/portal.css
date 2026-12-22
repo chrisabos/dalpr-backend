@@ -108,3 +108,7 @@ a.portal-choice .muted { margin: 0; }
   background: linear-gradient(90deg, #cce3fd, #9dc8f7, #6aabf1, #338ced, #2370cd, #1757ac, #0e3d7e); }
 .status-flagged { color: var(--warn); } .status-rejected { color: var(--muted); text-decoration: line-through; }
 @media (max-width: 700px) { .scanmap { height: 380px; } }
+/* operator console training images */
+.training-zoom { display: block; width: 100%; max-width: 640px; height: auto; border: 1px solid var(--line); border-radius: 6px; background: #e9edf2; margin-bottom: 12px; }
+.plate-entry { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 24px; letter-spacing: .1em; text-transform: uppercase; }
+#training-form .actions { flex-wrap: wrap; }

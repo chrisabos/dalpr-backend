@@ -74,6 +74,11 @@ class VerifyBuyerIn(BaseModel):
     notes: str | None = None
 
 
+class TrainingLabelIn(BaseModel):
+    plate: str = Field(max_length=32)
+    plate_region: str | None = Field(default=None, pattern=r"^[A-Za-z]{2}$")
+
+
 class SuppressIn(BaseModel):
     plate: str
     reason: str = Field(min_length=3, max_length=256)

@@ -1,4 +1,4 @@
-// Operator console: scan heat map, latest plates, verify agencies, review flagged sightings, suppress plates, refunds, drivers,
+// Operator console: scan heat map, latest plates, training images, verify agencies, review flagged sightings, suppress plates, refunds, drivers,
 // finance, the audit log and portal accounts. Screens over the existing /v1/admin API.
 "use strict";
 
@@ -12,7 +12,7 @@
 
   function onTab(name) {
     while (objectUrls.length) URL.revokeObjectURL(objectUrls.pop());
-    const load = { home: loadHome, map: loadMap, recent: loadRecent, agencies: loadAgencies, flagged: loadFlagged, suppress: loadSuppressed,
+    const load = { home: loadHome, map: loadMap, recent: loadRecent, training: startTraining, agencies: loadAgencies, flagged: loadFlagged, suppress: loadSuppressed,
                    purchases: () => loadPurchases(""), drivers: loadDrivers, finance: loadFinance, audit: () => loadAudit({}),
                    accounts: loadAccounts, account: () => P.accountPanel($("tab-account")) }[name];
     if (load) load();
@@ -90,6 +90,94 @@
             el("td", { class: "row-actions" }, s.status !== "accepted" ? review(true) : null, s.status !== "rejected" ? review(false) : null));
         }), "No plates uploaded yet."));
     } catch (e) { fail(e); }
+  }
+
+  // ------------------------------------------------------------------ training images
+
+  const training = { items: [], at: -1, done: false, busy: false };
+
+  async function trainingProgress() {
+    const s = await api("GET", "/v1/admin/training");
+    const states = s.labeled_by_state.filter((r) => r.plate_region).map((r) => `${r.plate_region} ${r.count}`).join(", ");
+    $("training-progress").textContent = `${s.labeled.toLocaleString()} labeled, ${s.unlabeled.toLocaleString()} to go.`
+      + (states ? ` Labeled by state: ${states}.` : "")
+      + (!s.collecting ? " Collecting new images is turned off."
+        : s.total >= s.max_images ? ` The store is full (${s.max_images.toLocaleString()} images), so new ones aren't being kept.` : "");
+    return s;
+  }
+
+  async function startTraining() {
+    Object.assign(training, { items: [], at: -1, done: $("training-filter").value === "done", busy: false });
+    await trainingStep(1);
+  }
+
+  // Run one step at a time, so a double press of Enter can't label the next image with this plate.
+  async function trainingStep(by, act) {
+    if (training.busy) return;
+    training.busy = true;
+    try {
+      if (act && (await act()) === false) return;
+      training.at = Math.max(0, training.at + by);
+      if (training.at >= training.items.length) {
+        const last = training.items[training.items.length - 1];
+        const more = await api("GET", `/v1/admin/training/images?${q({ labeled: training.done ? "true" : "", after: training.done && last ? last.id : "" })}`);
+        if (more.length) { training.items = more; training.at = 0; } else training.at = training.items.length;
+      }
+      await showTraining(await trainingProgress());
+    } catch (e) { fail(e); } finally { training.busy = false; }
+  }
+
+  async function showTraining(summary) {
+    const item = training.items[training.at];
+    $("training-item").hidden = !item;
+    if (!item) {
+      $("training-progress").textContent += training.done ? " No more labeled images."
+        : summary.total ? " Nothing left to label." : " Images appear here as cameras upload photos.";
+      return;
+    }
+    const f = $("training-form"), img = $("training-photo"), canvas = $("training-zoom");
+    f.plate.value = item.plate || item.guess || "";
+    f.region.value = item.plate ? item.plate_region || "" : /^[A-Za-z]{2}$/.test(item.guess_region || "") ? item.guess_region : "";
+    $("training-guess").textContent = item.plate ? "Already labeled. Saving replaces the label."
+      : item.guess ? `The camera read ${item.guess}${item.guess_confidence == null ? "" : ` (${Math.round(item.guess_confidence * 100)}% sure)`}. Check every letter against the image.`
+      : "The camera's read was deleted with its sighting, so type the plate from the image.";
+    $("training-back").disabled = training.at === 0;
+    canvas.getContext("2d").clearRect(0, 0, canvas.width, canvas.height);
+    img.removeAttribute("src");
+    while (objectUrls.length) URL.revokeObjectURL(objectUrls.pop());
+    const url = URL.createObjectURL(await api("GET", item.image_url));
+    objectUrls.push(url);
+    img.src = url;
+    await img.decode();
+    // Cameras frame the photo around the plate: centered, about 70% of the way down, a quarter of the width.
+    const w = img.naturalWidth * 0.4, h = Math.min(w / 2, img.naturalHeight);
+    const y = Math.min(Math.max(0, img.naturalHeight * 0.7 - h / 2), img.naturalHeight - h);
+    canvas.getContext("2d").drawImage(img, img.naturalWidth * 0.3, y, w, h, 0, 0, canvas.width, canvas.height);
+    f.plate.focus(); f.plate.select();
+  }
+
+  function saveTraining(ev) {
+    ev.preventDefault();
+    const f = ev.target;
+    trainingStep(1, async () => {
+      const item = training.items[training.at];
+      const r = await api("POST", `/v1/admin/training/images/${item.id}/label`, { plate: f.plate.value, plate_region: f.region.value.trim() || null });
+      if (r.result === "deleted_suppressed") {
+        training.items.splice(training.at--, 1);
+        notify("That plate is suppressed, so its image was deleted.");
+      } else { Object.assign(item, r); notify(""); }
+      return true;
+    });
+  }
+
+  function deleteTraining() {
+    trainingStep(1, async () => {
+      const item = training.items[training.at];
+      if (!window.confirm("Delete this image for good?")) return false;
+      await api("DELETE", `/v1/admin/training/images/${item.id}`);
+      training.items.splice(training.at--, 1);
+      return true;
+    });
   }
 
   // ------------------------------------------------------------------ agencies
@@ -305,6 +393,11 @@
     $("map-zoom-out").addEventListener("click", () => scanMap && scanMap.zoom(0.5));
     $("map-fit").addEventListener("click", () => { if (scanMap) { scanMap.clearPin(); scanMap.fit(); } });
     $("recent-refresh").addEventListener("click", loadRecent);
+    $("training-filter").addEventListener("change", startTraining);
+    $("training-form").addEventListener("submit", saveTraining);
+    $("training-skip").addEventListener("click", () => trainingStep(1));
+    $("training-back").addEventListener("click", () => trainingStep(-1));
+    $("training-delete").addEventListener("click", deleteTraining);
     $("suppress-form").addEventListener("submit", suppress);
     $("purchase-search").addEventListener("submit", (ev) => { ev.preventDefault(); loadPurchases(ev.target.plate.value.trim()); });
     $("audit-form").addEventListener("submit", (ev) => { ev.preventDefault(); loadAudit({ target: ev.target.target.value.trim(), actor_id: ev.target.actor_id.value.trim() }); });

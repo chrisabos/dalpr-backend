@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import tempfile
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -11,14 +12,17 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
+from starlette.background import BackgroundTask
 
-from . import audit, services, taskings
+from . import audit, services, taskings, training
 from .auth import get_db, get_session_factory, hash_key, new_api_key, require_role
 from .db import init_db, utcnow
 from .models import (
-    AuditLog, BuyerProfile, BuyerStatus, LedgerEntry, Purchase, Role, Sighting, SightingStatus, SuppressedPlate, User,
+    AuditLog, BuyerProfile, BuyerStatus, LedgerEntry, Purchase, Role, Sighting, SightingStatus, SuppressedPlate,
+    TrainingImage, User,
 )
 from .schemas import (
+    TrainingLabelIn,
     AlertSettingsIn, TaskingIn,
     BuyerSignup, ContributorSignup, PayoutAccountIn, PurchaseIn, PurchaseOut, RefundIn, ReviewSightingIn,
     SightingBatch, SightingResult, SignupResponse, SuppressIn, VerifyBuyerIn,
@@ -369,7 +373,9 @@ def suspend_buyer(user_id: str, actor=Depends(admin), db: Session = Depends(get_
 def suppress(body: SuppressIn, actor=Depends(admin), db: Session = Depends(get_db)):
     plate = services.normalize_plate(body.plate)
     db.merge(SuppressedPlate(plate=plate, reason=body.reason))
-    audit.record(db, action="plate.suppressed", actor=actor, target=plate, detail={"reason": body.reason})
+    removed = training.forget_plate(db, plate)
+    audit.record(db, action="plate.suppressed", actor=actor, target=plate,
+                 detail={"reason": body.reason, "training_images_deleted": removed})
     return {"plate": plate}
 
 
@@ -401,6 +407,75 @@ def review(sighting_id: str, body: ReviewSightingIn, actor=Depends(admin), db: S
     s.status = SightingStatus.accepted if body.accept else SightingStatus.rejected
     audit.record(db, action="sighting.reviewed", actor=actor, target=s.id, detail={"accept": body.accept})
     return {"status": s.status.value}
+
+
+# ---------------------------------------------------------------- training images (app/training.py)
+
+def _training_image(db: Session, image_id: str) -> TrainingImage:
+    row = db.get(TrainingImage, image_id)
+    if row is None or row.deleted:
+        raise HTTPException(404, "training image not found")
+    return row
+
+
+@app.get("/v1/admin/training")
+def training_summary(_=Depends(admin), db: Session = Depends(get_db)):
+    return training.summary(db)
+
+
+@app.get("/v1/admin/training/images")
+def training_images(labeled: bool = False, limit: int = 50, after: str | None = None,
+                    actor=Depends(admin), db: Session = Depends(get_db)):
+    out = training.listing(db, labeled, limit, after)
+    audit.record(db, action="training.images_listed", actor=actor, detail={"labeled": labeled, "count": len(out)})
+    return out
+
+
+@app.get("/v1/admin/training/images/{image_id}/image")
+def training_image(image_id: str, actor=Depends(admin), db: Session = Depends(get_db)):
+    data = training.read(_training_image(db, image_id).id)
+    if data is None:
+        raise HTTPException(404, "the image file is missing")
+    audit.record(db, action="training.image_viewed", actor=actor, target=image_id)
+    db.commit()
+    return _jpeg(data)
+
+
+@app.post("/v1/admin/training/images/{image_id}/label")
+def label_training_image(image_id: str, body: TrainingLabelIn, actor=Depends(admin), db: Session = Depends(get_db)):
+    row = _training_image(db, image_id)
+    plate = services.normalize_plate(body.plate)
+    if services.is_suppressed(db, plate):  # the camera misread it, so it wasn't caught earlier
+        training.delete(db, row)
+        audit.record(db, action="training.image_deleted", actor=actor, target=image_id, detail={"reason": "suppressed"})
+        return {"result": "deleted_suppressed"}
+    row.plate, row.plate_region = plate, (body.plate_region or "").upper() or None
+    # The plate itself stays out of the audit log, which is kept forever.
+    audit.record(db, action="training.image_labeled", actor=actor, target=image_id)
+    return {"result": "labeled", "plate": row.plate, "plate_region": row.plate_region}
+
+
+@app.delete("/v1/admin/training/images/{image_id}")
+def delete_training_image(image_id: str, actor=Depends(admin), db: Session = Depends(get_db)):
+    training.delete(db, _training_image(db, image_id))
+    audit.record(db, action="training.image_deleted", actor=actor, target=image_id, detail={"reason": "staff"})
+    return {"result": "deleted"}
+
+
+@app.get("/v1/admin/training/export")
+def export_training(actor=Depends(admin), db: Session = Depends(get_db)):
+    """Labeled images and their text as a zip, ready for training."""
+    f = tempfile.NamedTemporaryFile(suffix=".zip", delete=False)
+    try:
+        with f:
+            n = training.export_zip(db, f)
+        audit.record(db, action="training.exported", actor=actor, detail={"images": n})
+        db.commit()
+    except BaseException:
+        os.unlink(f.name)
+        raise
+    return FileResponse(f.name, media_type="application/zip", filename="plate-training-images.zip",
+                        headers={"Cache-Control": "private, no-store"}, background=BackgroundTask(os.unlink, f.name))
 
 
 @app.post("/v1/admin/purchases/{purchase_id}/refund")

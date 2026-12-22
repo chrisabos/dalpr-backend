@@ -5,4 +5,5 @@ __pycache__/
 deploy/.env
 deploy/business.env
 photos/
+training/
 .pytest_cache/

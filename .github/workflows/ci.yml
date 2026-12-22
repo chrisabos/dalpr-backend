@@ -84,7 +84,7 @@ jobs:
           rsync -az --delete \
             --exclude '.git/' --exclude '.github/' \
             --exclude 'deploy/.env' --exclude 'deploy/business.env' \
-            --exclude '.venv/' --exclude '__pycache__/' --exclude '.pytest_cache/' --exclude '/photos/' --exclude '*.db' \
+            --exclude '.venv/' --exclude '__pycache__/' --exclude '.pytest_cache/' --exclude '/photos/' --exclude '/training/' --exclude '*.db' \
             ./ "linode:$DEPLOY_PATH/"
       - name: Rebuild and restart
         run: ssh linode "bash '$DEPLOY_PATH/deploy/$DEPLOY_SCRIPT'"

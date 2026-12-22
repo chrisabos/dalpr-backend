@@ -71,6 +71,12 @@ class Settings:
     photo_max_pixels: int = field(default_factory=lambda: _env_int("PHOTO_MAX_PIXELS", 1280 * 1280))
     photo_jpeg_quality: int = field(default_factory=lambda: _env_int("PHOTO_JPEG_QUALITY", 80))
 
+    # --- Training images (app/training.py): plate photos kept past retention to train the plate reader ---
+    keep_training_images: bool = field(default_factory=lambda: os.environ.get("KEEP_TRAINING_IMAGES", "1") == "1")
+    training_dir: str = field(default_factory=lambda: os.environ.get("TRAINING_DIR", "./training"))
+    # Stop collecting at this many images, so the store can't fill the disk (about 40 KB each).
+    training_max_images: int = field(default_factory=lambda: _env_int("TRAINING_MAX_IMAGES", 20_000))
+
     # --- Police taskings (hotlist) ---
     law_enforcement_org_types: tuple = ("law_enforcement_agency", "police_department", "sheriff_office", "state_police")
     tasking_reasons: tuple = ("stolen_vehicle", "stolen_plate", "amber_alert", "silver_alert", "missing_person",

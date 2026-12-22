@@ -153,6 +153,9 @@ use Stripe PaymentIntents for buyers and Stripe Connect Express + Transfers for 
 | admin | `/v1/admin/buyers…` | list, verify (approve a subset of declared purposes), reject, suspend |
 | admin | `POST /v1/admin/suppressions` | never sell a plate (protective orders, opt-outs) |
 | admin | `/v1/admin/sightings/flagged`, `…/review`, `…/{id}/photo` | fraud review queue, with the photo |
+| admin | `GET /v1/admin/training`, `/v1/admin/training/images?labeled=`, `…/images/{id}/image` | training images: counts, the labeling queue, one image (audited) |
+| admin | `POST /v1/admin/training/images/{id}/label`, `DELETE …/images/{id}` | type an image's correct plate, or delete the image |
+| admin | `GET /v1/admin/training/export` | zip of labeled images with `train.csv` and `val.csv` (`image_path,plate_text,plate_region`) |
 | admin | `POST /v1/admin/purchases/{id}/refund` | reversing ledger entries |
 | admin | `POST /v1/admin/retention/purge` | delete sightings past retention |
 | admin | `GET /v1/admin/audit`, `/v1/admin/audit/verify` | query log; verify hash chain |
@@ -266,7 +269,8 @@ once). Codes last 15 minutes. Cameras should send `X-Device-Version` with their 
 ### Operator console
 
 Overview counts; agency verification queue (verify with a note on how you checked, reject, suspend, invite the
-agency's first administrator); flagged sightings with photos (accept or reject); suppressed plates; lookups search
+agency's first administrator); flagged sightings with photos (accept or reject); training images to label with the correct plate and
+download; suppressed plates; lookups search
 and refunds; drivers with cameras, balances and last-seen; finance totals and ledger check; the audit log with a
 chain check; and portal accounts (add staff, turn off, reset sign-in).
 
@@ -306,6 +310,13 @@ Older cameras don't send them and count as locked. `db.ADDED_COLUMNS` adds the c
   retention purge (plus a sweep for any orphaned file), are never in the DB backups, are served `no-store`,
   and blocked-state sightings (e.g. ME) never get one because the sighting is refused. Clients can't choose
   the stored file name. Files live in the `photos` Docker volume (`PHOTO_DIR`).
+- **Training images are the one exception to retention.** A copy of each stored photo is kept past the 21 days to
+  train the plate reader (`app/training.py`). The copy holds the image and the plate staff type for it, with no time, place or
+  driver. It stays linked to its sighting only until the purge deletes that sighting. Images of suppressed
+  plates are deleted, and states with a retention shorter than the default are left out (override per state with
+  `"training_images"` in the rules file). Settings: `KEEP_TRAINING_IMAGES=0` stops collecting,
+  `TRAINING_MAX_IMAGES` (20,000) caps the store. Files live in the `training` Docker volume (`TRAINING_DIR`), which the
+  nightly database backup doesn't include, so download the labeled set now and then.
 - **No faces in photos.** Devices blur faces before a photo is saved. The server checks again: every upload
   is decoded, run through the same YuNet face detector (`app/faces.py`), any face found is pixelated and
   blurred, and the photo is re-encoded without metadata before it is stored. Photos over `PHOTO_MAX_PIXELS`
