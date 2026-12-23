@@ -80,14 +80,6 @@ class Settings:
     # Stop collecting at this many images, so the store can't fill the disk (about 40 KB each).
     training_max_images: int = field(default_factory=lambda: _env_int("TRAINING_MAX_IMAGES", 20_000))
 
-    # --- Training photos (app/frames.py): whole camera frames, from cameras whose owner turned them on ---
-    keep_training_frames: bool = field(default_factory=lambda: os.environ.get("KEEP_TRAINING_FRAMES", "1") == "1")
-    # Roughly 0.5 to 1 MB each, so the default is at most about 2 GB of disk.
-    training_frames_max: int = field(default_factory=lambda: _env_int("TRAINING_FRAMES_MAX", 2_000))
-    training_frame_max_bytes: int = field(default_factory=lambda: _env_int("TRAINING_FRAME_MAX_BYTES", 4_000_000))
-    training_frame_max_pixels: int = field(default_factory=lambda: _env_int("TRAINING_FRAME_MAX_PIXELS", 2560 * 1600))
-    training_frame_jpeg_quality: int = field(default_factory=lambda: _env_int("TRAINING_FRAME_JPEG_QUALITY", 85))
-
     # --- Police taskings (hotlist) ---
     law_enforcement_org_types: tuple = ("law_enforcement_agency", "police_department", "sheriff_office", "state_police")
     tasking_reasons: tuple = ("stolen_vehicle", "stolen_plate", "amber_alert", "silver_alert", "missing_person",
