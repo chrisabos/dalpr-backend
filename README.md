@@ -1,8 +1,10 @@
 # Crowdsourced ALPR backend (MVP)
 
-Contributors report plate sightings (plate, time, GPS). A verified buyer looks up a plate and gets only its
-single most recent sighting, never a history of where the car has been. Each sale pays the platform a fee, and
-the rest goes to the contributor who reported the sighting that was sold.
+Contributors report plate sightings (plate, time, GPS). A verified police agency looks up a plate and gets only
+its single most recent sighting, never a history of where the car has been. Only verified police agencies can
+search sightings; the public, private investigators and data brokers can't. The API and the rest of this document
+call an agency's account a "buyer". Once lookups are paid (see "How money flows"), each one pays the platform a
+fee, and the rest goes to the contributor who reported the sighting.
 
 Stack: Python 3.11+, FastAPI, SQLAlchemy 2. SQLite by default; set `DATABASE_URL` for Postgres.
 
