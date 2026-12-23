@@ -15,14 +15,14 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from . import accounts, audit, metrics, pricing, services, taskings, tuning
+from . import accounts, audit, goals, metrics, pricing, services, taskings, tuning
 from .auth import current_user, get_db, hash_key, new_api_key, require_role
 from .config import settings
 from .db import utcnow
 from .models import (
     Account, AccountPortal, AuditLog, BuyerProfile, BuyerStatus, Device, DriverHome, LedgerEntry, PairingRequest, Payout,
     PortalRole, Purchase,
-    PurchaseStatus, Role, Sighting, SuppressedPlate, Tasking, TaskingAlert, TaskingStatus, User,
+    PurchaseStatus, Role, SelectDriver, Sighting, SuppressedPlate, Tasking, TaskingAlert, TaskingStatus, User,
 )
 
 router = APIRouter()
@@ -591,6 +591,12 @@ def my_metrics(days: int = 30, user=Depends(contributor), db: Session = Depends(
             "daily": metrics.daily(db, ids, days)}
 
 
+@router.get("/v1/me/goal")
+def my_goal(user=Depends(contributor), db: Session = Depends(get_db)):
+    """This month's driving goal, for select drivers only."""
+    return goals.view(db, user.id)
+
+
 @router.patch("/v1/me/devices/{device_id}")
 def rename_device(device_id: str, body: RenameIn, user=Depends(contributor), db: Session = Depends(get_db)):
     d = _my_device(db, user, device_id)
@@ -767,6 +773,8 @@ def admin_contributors(_=Depends(admin), db: Session = Depends(get_db)):
                                .where(LedgerEntry.account.in_([f"contributor:{i}" for i in ids]))
                                .group_by(LedgerEntry.account)).all())
     week, ever = metrics.by_contributor(db, ids, 7), metrics.by_contributor(db, ids)
+    selected = set(db.scalars(select(SelectDriver.user_id).where(SelectDriver.user_id.in_(ids))))
+    month = goals.month_seconds(db, list(selected))
     out = []
     for u in users:
         ds = devices.get(u.id, [])
@@ -776,6 +784,7 @@ def admin_contributors(_=Depends(admin), db: Session = Depends(get_db)):
                     "sightings_kept": int(sightings.get(u.id, 0)),
                     "balance_cents": int(balances.get(f"contributor:{u.id}", 0) or 0),
                     "payout_account_set": bool(u.payout_account_ref),
+                    "select_goal": {"seconds": month[u.id], "goal_hours": settings.select_goal_hours} if u.id in selected else None,
                     "last_7_days": week.get(u.id, metrics.EMPTY), "all_time": ever.get(u.id, metrics.EMPTY)})
     return out
 
@@ -788,6 +797,27 @@ def admin_contributor_metrics(user_id: str, days: int = 30, _=Depends(admin), db
     return {"user_id": user_id, "daily": metrics.daily(db, ids, days),
             "by_device": {d.id: {"name": d.name, **v} for d in db.scalars(select(Device).where(Device.id.in_(ids)))
                           for v in [metrics.totals(db, [d.id], days).get(d.id, metrics.EMPTY)]}}
+
+
+@router.put("/v1/admin/contributors/{user_id}/select")
+def admin_select_driver(user_id: str, actor=Depends(admin), db: Session = Depends(get_db)):
+    """Give a driver the monthly driving goal in their portal."""
+    u = db.get(User, user_id)
+    if u is None or u.role != Role.contributor:
+        raise HTTPException(404, "driver not found")
+    if db.get(SelectDriver, user_id) is None:
+        db.add(SelectDriver(user_id=user_id, created_by=actor.id))
+        audit.record(db, action="driver.selected", actor=actor, target=user_id)
+    return {"ok": True}
+
+
+@router.delete("/v1/admin/contributors/{user_id}/select")
+def admin_unselect_driver(user_id: str, actor=Depends(admin), db: Session = Depends(get_db)):
+    row = db.get(SelectDriver, user_id)
+    if row is not None:
+        db.delete(row)
+        audit.record(db, action="driver.unselected", actor=actor, target=user_id)
+    return {"ok": True}
 
 
 # Scan map: counts per grid cell, never single reads. 3 decimal places of a degree is about 110 m.

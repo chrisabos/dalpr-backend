@@ -445,6 +445,15 @@ class DeviceMetricDay(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
+class SelectDriver(Base):
+    """A driver staff invited to the monthly driving goal (app/goals.py). No row: an ordinary driver, who
+    never sees the goal."""
+    __tablename__ = "select_drivers"
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), primary_key=True)
+    created_by: Mapped[str | None] = mapped_column(String(32))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
 # ---------------------------------------------------------------- camera tuning (app/tuning.py)
 
 class TuningState(Base):
