@@ -154,6 +154,8 @@ use Stripe PaymentIntents for buyers and Stripe Connect Express + Transfers for 
 | camera key | `POST /v1/device/tuning` | counts per settings bundle in (plates found, read, seconds), bundles to run out (`app/tuning.py`) |
 | contributor | `GET /v1/me/metrics?days=30` | your cameras' miles and hours: last 7 days, all time, per day |
 | admin | `GET /v1/admin/contributors/{id}/metrics?days=30` | one driver's daily miles and hours (hourly pay), per camera |
+| contributor | `GET /v1/me/goal` | select drivers: this month's driving time against the goal, milestones, weeks, past months. Others get `{"selected": false}` |
+| admin | `PUT`/`DELETE /v1/admin/contributors/{id}/select` | put a driver on the monthly goal, or take them off (audited) |
 | agency | `GET /v1/agency/me` | agency name, state, alert settings (never the secret), tasking options |
 | agency | `GET /v1/taskings/{id}/photo` | photo of the latest alerted sighting, to confirm before acting (audited) |
 | admin | `/v1/admin/buyers…` | list, verify (approve a subset of declared purposes), reject, suspend |
@@ -267,6 +269,11 @@ One sign-in system serves all three (`app/accounts.py`, `app/portal_api.py`):
   state and software version.
 - **Earnings** (amounts and dates only) and **Payouts** (cash out once over the minimum; bank setup through
   Stripe goes here once payouts are live).
+
+- **Monthly goal** (`app/goals.py`), only for select drivers: those staff mark in the operator console's Drivers tab.
+  Progress toward `SELECT_GOAL_HOURS` (40) hours of driving with the camera on, with milestones, a weekly pace and
+  past months. It counts time moving (5 mph or more) and never speed, distance or plates. Cameras count in UTC days,
+  so the page shows when the month ends in the driver's own time.
 
 Pairing, for device software: the camera calls `POST /v1/pairing {"hardware_id", "software_version"}` and gets a
 `code` to show its owner and a `poll_token`. It then calls `POST /v1/pairing/poll {"poll_token"}` every few

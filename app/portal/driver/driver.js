@@ -42,8 +42,9 @@
 
   async function loadHome() {
     try {
-      const [bal, devs, met] = await Promise.all([api("GET", "/v1/me/balance"), api("GET", "/v1/me/devices"),
+      const [goal, bal, devs, met] = await Promise.all([api("GET", "/v1/me/goal"), api("GET", "/v1/me/balance"), api("GET", "/v1/me/devices"),
         api("GET", "/v1/me/metrics?days=7")]);
+      window.DriverGoal.show($("goal"), goal);
       const week = met.last_7_days;
       const online = devs.devices.filter((d) => health(d)[1] === "health-ok").length;
       $("home-stats").replaceChildren(

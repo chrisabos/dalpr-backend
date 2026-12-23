@@ -343,7 +343,7 @@
       // camera left running in a parked car shows many hours on and a low share (flagged).
       const pct = (x) => (x == null ? "" : `${Math.round(x * 100)}%`);
       $("drivers-body").replaceChildren(P.table(["Email", "Joined", "Cameras", "Last seen", "Hours on (7d)", "Moving (7d)",
-        "Miles (7d)", "Plates/hour reading (7d)", "Sightings kept", "Balance", "Payouts set up"],
+        "Miles (7d)", "Plates/hour reading (7d)", "Sightings kept", "Balance", "Payouts set up", "Monthly goal"],
         rows.map((d) => {
           const w = d.last_7_days || {};
           const parked = w.hours_online >= 2 && w.moving_share != null && w.moving_share < 0.3;
@@ -352,7 +352,16 @@
             el("td", { class: parked ? "health-bad" : "", title: parked ? "Mostly on while parked" : "" }, pct(w.moving_share)),
             el("td", {}, String(w.miles ?? 0)), el("td", {}, w.plates_per_reading_hour == null ? "" : String(w.plates_per_reading_hour)),
             el("td", {}, String(d.sightings_kept)), el("td", {}, money(d.balance_cents)),
-            el("td", {}, d.payout_account_set ? "Yes" : "No"));
+            el("td", {}, d.payout_account_set ? "Yes" : "No"),
+            el("td", { class: "row-actions" }, d.select_goal
+              ? [`${(Math.floor(d.select_goal.seconds / 360) / 10).toFixed(1)} of ${d.select_goal.goal_hours} h`, P.action("Remove goal", async () => {
+                if (!window.confirm(`Take ${d.email} off the monthly driving goal?`)) return;
+                await api("DELETE", `/v1/admin/contributors/${d.user_id}/select`); loadDrivers();
+              }, "secondary")]
+              : P.action("Make select driver", async () => {
+                if (!window.confirm(`Make ${d.email} a select driver? Their portal starts showing the monthly driving goal.`)) return;
+                await api("PUT", `/v1/admin/contributors/${d.user_id}/select`); loadDrivers();
+              }, "secondary")));
         }), "No drivers yet."));
     } catch (e) { fail(e); }
   }

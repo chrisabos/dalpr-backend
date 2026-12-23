@@ -96,6 +96,10 @@ class Settings:
     alert_max_attempts: int = field(default_factory=lambda: _env_int("ALERT_MAX_ATTEMPTS", 5))
     allow_insecure_webhooks: bool = field(default_factory=lambda: os.environ.get("ALLOW_INSECURE_WEBHOOKS") == "1")
 
+    # --- Select drivers (app/goals.py) ---
+    # Hours of driving with the camera on that make up the monthly goal.
+    select_goal_hours: int = field(default_factory=lambda: _env_int("SELECT_GOAL_HOURS", 40))
+
     # --- Web portals (app/accounts.py) ---
     # Where people reach the portals, for links in invite and reset emails, e.g. https://app.example.com
     public_base_url: str = field(default_factory=lambda: os.environ.get("PUBLIC_BASE_URL", "").rstrip("/"))
