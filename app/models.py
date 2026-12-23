@@ -435,7 +435,7 @@ class DeviceMetricDay(Base):
     grows; the server keeps the larger value of each field, so resends and retries are harmless."""
     __tablename__ = "device_metric_days"
     device_id: Mapped[str] = mapped_column(ForeignKey("devices.id"), primary_key=True)
-    day: Mapped[str] = mapped_column(String(10), primary_key=True, index=True)  # UTC YYYY-MM-DD
+    day: Mapped[str] = mapped_column(String(10), primary_key=True, index=True)  # YYYY-MM-DD (UTC day before camera 0.16.0)
     meters: Mapped[float] = mapped_column(Float, default=0.0)
     online_s: Mapped[int] = mapped_column(Integer, default=0)
     moving_s: Mapped[int] = mapped_column(Integer, default=0)

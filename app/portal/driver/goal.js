@@ -112,13 +112,17 @@ window.DriverGoal = (() => {
   function show(box, g) {
     box.hidden = !g.selected;
     if (!g.selected) { box.replaceChildren(); return; }
-    const ends = new Date(`${g.month_ends_at}Z`), at = { hour: "numeric", minute: "2-digit" };
-    const dayStart = ends.toLocaleTimeString(undefined, at);
-    const note = ["Time counts while the car is moving at 5 mph or more with the camera on. Speed and plate counts don't matter.",
-      ` The month closes ${ends.toLocaleDateString(undefined, { month: "long", day: "numeric" })} at ${dayStart} your time.`,
-      ends.getHours() || ends.getMinutes() ? ` Each day on the calendar also switches over at ${dayStart}.` : "",
+    const [y, m] = g.month.split("-").map(Number);
+    const lastDay = plain(new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10), { month: "long", day: "numeric" });
+    // Midnight UTC in the driver's own time: when a camera without the update ends its day.
+    const utcMidnight = new Date(`${g.today}T00:00:00Z`).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+    const note = ["Driving with the camera on counts, and so do red lights and other stops of up to ",
+      `${plural(g.max_stop_minutes, "minute")}, once you drive on. Longer stops don't count. Speed and plate counts don't matter.`,
+      ` The month closes at midnight at the end of ${lastDay}.`,
       ` ${g.counted_at ? `Last update from your camera: ${ago(g.counted_at)}.` : "Your camera hasn't sent any hours yet."}`,
       " Your agreement with us decides what you're paid."];
+    const outdated = g.camera_outdated ? el("p", { class: "warn" }, "Your camera needs a software update. Until it has it, red lights ",
+      `and other stops aren't counted, and its days end at ${utcMidnight}.`) : "";
     box.replaceChildren(
       el("section", { class: `card goal-card ${g.status}` },
         el("div", { class: "goal-top" },
@@ -127,7 +131,7 @@ window.DriverGoal = (() => {
         el("h2", {}, headline(g)), fresh(g), road(g),
         el("p", { class: "small" }, el("b", {}, "Check this when you're parked."), " Take breaks. Spreading the hours out works just as well as long days.")),
       el("div", { class: "goal-pair" }, week(g.week), calendar(g)),
-      past(g) || "", el("p", { class: "muted small" }, note));
+      past(g) || "", outdated, el("p", { class: "muted small" }, note));
   }
 
   return { show };

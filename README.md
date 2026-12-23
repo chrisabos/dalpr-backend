@@ -152,7 +152,7 @@ use Stripe PaymentIntents for buyers and Stripe Connect Express + Transfers for 
 | buyer | `GET /v1/purchases/{id}` | the one delivered sighting (audited), with `photo_url` when a photo is kept |
 | buyer | `GET /v1/purchases/{id}/photo` | the vehicle photo for that sighting, to check the read (audited) |
 | contributor | `PUT /v1/sightings/{id}/photo` | raw `image/jpeg` body ≤ 300 KB for one of your own sightings; optional `X-Plate-Box: x1,y1,x2,y2` (fractions of the photo) keeps the plate sharp in the face check |
-| camera key | `POST /v1/device/metrics` | daily totals: miles driven (meters), seconds online / moving / reading, plates confirmed / saved. Larger value per day is kept; no positions |
+| camera key | `POST /v1/device/metrics` | daily totals: miles driven (meters), seconds online / moving / reading, plates confirmed / saved. Larger value per day is kept; no positions. Answers with how to count: `timezone` for its days, and `max_stop_s`, the longest stop that is still driving |
 | camera key | `POST /v1/device/tuning` | counts per settings bundle in (plates found, read, seconds), bundles to run out (`app/tuning.py`) |
 | contributor | `GET /v1/me/metrics?days=30` | your cameras' miles and hours: last 7 days, all time, per day |
 | admin | `GET /v1/admin/contributors/{id}/metrics?days=30` | one driver's daily miles and hours (hourly pay), per camera |
@@ -274,8 +274,9 @@ One sign-in system serves all three (`app/accounts.py`, `app/portal_api.py`):
 
 - **Monthly goal** (`app/goals.py`), only for select drivers: those staff mark in the operator console's Drivers tab.
   Progress toward `SELECT_GOAL_HOURS` (40) hours of driving with the camera on, with milestones, a weekly pace and
-  past months. It counts time moving (5 mph or more) and never speed, distance or plates. Cameras count in UTC days,
-  so the page shows when the month ends in the driver's own time.
+  past months. It counts driving time, including red lights and other stops of up to `MAX_STOP_MINUTES` (5), and never
+  speed, distance or plates. Days and months end at midnight in `DRIVER_TIMEZONE` (America/New_York). Cameras older
+  than 0.16.0 leave out every stop and use UTC days; the page says so until they update.
 
 Pairing, for device software: the camera calls `POST /v1/pairing {"hardware_id", "software_version"}` and gets a
 `code` to show its owner and a `poll_token`. It then calls `POST /v1/pairing/poll {"poll_token"}` every few
