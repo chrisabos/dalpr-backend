@@ -276,14 +276,17 @@ def payout(user=Depends(contributor), db: Session = Depends(get_db)):
 # ---------------------------------------------------------------- buyers
 
 @app.get("/v1/plates/{plate}/availability")
-def availability(plate: str, purpose: str, user=Depends(buyer), db: Session = Depends(get_db)):
-    return services.check_availability(db, user, plate, purpose)
+def availability(plate: str, purpose: str, similar: bool = False, user=Depends(buyer), db: Session = Depends(get_db)):
+    if similar:
+        taskings.require_agency(user)  # it names plates the buyer didn't type, so police only
+    return services.check_availability(db, user, plate, purpose, with_similar=similar)
 
 
 @app.post("/v1/purchases", response_model=PurchaseOut, status_code=201)
 def create_purchase(body: PurchaseIn, user=Depends(buyer), db: Session = Depends(get_db)):
     try:
-        p = services.purchase(db, user, body.plate, body.purpose, body.case_reference, body.idempotency_key)
+        p = services.purchase(db, user, body.plate, body.purpose, body.case_reference, body.idempotency_key,
+                              body.searched_plate)
     except services.ServiceError:
         db.commit()  # keep the audit record of the denial
         raise

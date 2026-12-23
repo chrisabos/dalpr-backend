@@ -61,6 +61,11 @@ button:disabled { opacity: .55; cursor: default; }
 .actions { display: flex; gap: 8px; }
 .row { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; }
 .row h2 { margin: 0; flex: 1; }
+.similar { list-style: none; margin: 0; padding: 0; }
+.similar li { padding: 10px 0; border-top: 1px solid var(--line); }
+.similar .row { justify-content: space-between; flex-wrap: wrap; margin: 0; }
+.similar .plate { margin-right: 8px; }
+.similar .warn { display: inline-block; padding: 2px 8px; font-size: 13px; }
 table.list { width: 100%; border-collapse: collapse; font-size: 14px; }
 .list th { text-align: left; font-weight: 600; color: var(--muted); border-bottom: 1px solid var(--line); padding: 6px; }
 .list td { border-bottom: 1px solid var(--line); padding: 6px; vertical-align: top; }

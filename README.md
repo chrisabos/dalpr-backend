@@ -144,6 +144,7 @@ use Stripe PaymentIntents for buyers and Stripe Connect Express + Transfers for 
 | contributor | `GET /v1/me/balance`, `/v1/me/earnings` | pending vs available earnings (never shows who bought) |
 | contributor | `PUT /v1/me/payout-account`, `POST /v1/me/payouts` | connect payout account, cash out |
 | buyer | `GET /v1/plates/{plate}/availability?purpose=` | yes/no + price only, no location (audited) |
+| police agency | the same with `&similar=true` | also up to 10 recently seen plates close to the typed one (`app/similar.py`), as leads for a person to check |
 | buyer | `POST /v1/purchases` | plate, purpose, case_reference, idempotency_key → charge and deliver |
 | buyer | `GET /v1/purchases` | your own purchase history, no locations |
 | buyer | `GET /v1/purchases/{id}` | the one delivered sighting (audited), with `photo_url` when a photo is kept |
