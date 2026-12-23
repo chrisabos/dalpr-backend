@@ -60,6 +60,8 @@ class PurchaseIn(BaseModel):
     case_reference: str = Field(min_length=3, max_length=128,
                                 description="Buyer's case/contract/claim number justifying the lookup")
     idempotency_key: str = Field(min_length=8, max_length=64)
+    searched_plate: str | None = Field(default=None, max_length=32,
+                                       description="The plate typed, when `plate` is a similar one picked from the results")
 
 
 class PurchaseOut(BaseModel):

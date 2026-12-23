@@ -171,33 +171,64 @@
     const plate = f.plate.value.trim(), purpose = f.purpose.value;
     out.hidden = true;
     try {
-      const a = await api("GET", `/v1/plates/${encodeURIComponent(plate)}/availability?purpose=${encodeURIComponent(purpose)}`);
+      const a = await api("GET", `/v1/plates/${encodeURIComponent(plate)}/availability?purpose=${encodeURIComponent(purpose)}&similar=true`);
       if (!a.available) {
-        out.replaceChildren(el("p", {}, el("span", { class: "plate" }, a.plate),
+        out.replaceChildren(el("p", {}, "Exact match: ", el("span", { class: "plate" }, a.plate),
           ` has no sighting available from the last ${a.lookback_days} days.`));
       } else {
-        const form = el("form", { class: "grid" },
-          el("label", {}, "Case number", el("input", { name: "case_reference", required: true, minlength: 3, maxlength: 128 })),
-          el("div", { class: "actions" }, el("button", { type: "submit" }, `Show latest sighting (${price(a.price_cents).toLowerCase()})`)));
-        form.addEventListener("submit", (e) => lookUp(e, a.plate, purpose, a.price_cents));
         out.replaceChildren(
-          el("p", {}, el("span", { class: "plate" }, a.plate), ` was seen in the last ${a.lookback_days} days.`),
-          form);
+          el("p", {}, "Exact match: ", el("span", { class: "plate" }, a.plate), ` was seen in the last ${a.lookback_days} days.`),
+          lookupForm(a.plate, purpose, a.price_cents));
       }
+      out.append(...similarPlates(a, purpose));
       out.hidden = false;
     } catch (e) { fail(e); }
   }
 
-  async function lookUp(ev, plate, purpose, cents) {
+  // typed: the plate the officer searched for, when this one is only similar to it.
+  function lookupForm(plate, purpose, cents, typed) {
+    const form = el("form", { class: "grid" },
+      el("label", {}, "Case number", el("input", { name: "case_reference", required: true, minlength: 3, maxlength: 128 })),
+      el("div", { class: "actions" }, el("button", { type: "submit" }, `Show latest sighting (${price(cents).toLowerCase()})`)));
+    form.addEventListener("submit", (e) => lookUp(e, plate, purpose, cents, typed));
+    return form;
+  }
+
+  // The camera may have misread the plate. These are leads for a person to check, never matches.
+  function similarPlates(a, purpose) {
+    if (!a.similar || !a.similar.length) return [el("p", { class: "muted" }, "No similar plates to show.")];
+    const rows = a.similar.map((s) => {
+      const pick = el("button", { type: "button", class: "secondary", "aria-label": `Look up similar plate ${s.plate}` }, "Look up");
+      const row = el("li", {}, el("div", { class: "row" },
+        el("span", {}, el("span", { class: "plate" }, s.plate), " ", el("span", { class: "warn" }, "Similar, not exact")), pick));
+      pick.addEventListener("click", () => {
+        pick.hidden = true;
+        const form = lookupForm(s.plate, purpose, s.price_cents, a.plate);
+        row.append(form);
+        form.case_reference.focus();
+      });
+      return row;
+    });
+    return [
+      el("h3", {}, "Similar plates"),
+      el("p", { class: "muted" }, `These are not ${a.plate}. They were seen in the last ${a.lookback_days} days and differ by a character or two, so one could be a misread of it, or a different car. Compare the photo before you treat one as a hit.`),
+      el("ul", { class: "similar" }, rows),
+      a.similar_more ? el("p", { class: "muted" }, `Only the closest ${a.similar.length} are shown.`) : "",
+    ];
+  }
+
+  async function lookUp(ev, plate, purpose, cents, typed) {
     ev.preventDefault();
     const f = ev.target, caseRef = f.case_reference.value.trim();
-    if (!window.confirm(`Show the latest sighting of ${plate} under case ${caseRef}? ${cents ? `This costs ${money(cents)}.` : "It's free."} The lookup is logged.`)) return;
+    const differs = typed ? `${plate} is not the plate you typed (${typed}). ` : "";
+    if (!window.confirm(`${differs}Show the latest sighting of ${plate} under case ${caseRef}? ${cents ? `This costs ${money(cents)}.` : "It's free."} The lookup is logged.`)) return;
     const btn = f.querySelector("button[type=submit]");
     btn.disabled = true;
     // One key per lookup: a retried request can't charge twice.
     f.dataset.idem = f.dataset.idem || crypto.randomUUID().replace(/-/g, "");
     try {
-      const p = await api("POST", "/v1/purchases", { plate, purpose, case_reference: caseRef, idempotency_key: f.dataset.idem });
+      const p = await api("POST", "/v1/purchases", { plate, purpose, case_reference: caseRef, idempotency_key: f.dataset.idem,
+        ...(typed ? { searched_plate: typed } : {}) });
       $("lookup-result").hidden = true;
       $("lookup-form").reset();
       showTab("purchases");

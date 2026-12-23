@@ -9,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
-from . import audit, frames, geo, jurisdiction, payments, photos, pricing, training, tuning
+from . import audit, frames, geo, jurisdiction, payments, photos, pricing, similar, training, tuning
 from .config import settings
 from .db import utcnow
 from .models import (
@@ -164,24 +164,51 @@ def _latest_sellable_sighting(db: Session, buyer: User, plate: str, purpose: str
     return None, denied
 
 
-def check_availability(db: Session, buyer: User, raw_plate: str, purpose: str) -> dict:
-    """Yes/no + price only, no location. Still audited: it reveals whether a plate was seen."""
+def check_availability(db: Session, buyer: User, raw_plate: str, purpose: str, with_similar: bool = False) -> dict:
+    """Yes/no + price only, no location. Still audited: it reveals whether a plate was seen.
+
+    ``with_similar`` adds plates close to the typed one that this buyer could look up (app/similar.py)."""
     require_verified_buyer(buyer, purpose)
     plate = normalize_plate(raw_plate)
     if is_suppressed(db, plate):
         sighting, denied = None, Counter()
     else:
         sighting, denied = _latest_sellable_sighting(db, buyer, plate, purpose, {})
-    audit.record(db, action="plate.availability", actor=buyer, target=plate,
-                 detail={"purpose": purpose, "available": sighting is not None, "denied": dict(denied)})
-    return {"plate": plate, "available": sighting is not None,
-            "price_cents": pricing.quote().price_cents if sighting else None,
-            "lookback_days": settings.effective_lookback_days}
+    detail = {"purpose": purpose, "available": sighting is not None, "denied": dict(denied)}
+    out = {"plate": plate, "available": sighting is not None,
+           "price_cents": pricing.quote().price_cents if sighting else None,
+           "lookback_days": settings.effective_lookback_days}
+    if with_similar:
+        found, more = _similar_plates(db, buyer, plate, purpose)
+        detail["similar"] = found
+        out |= {"similar": [{"plate": p, "price_cents": pricing.quote().price_cents} for p in found],
+                "similar_more": more}
+    audit.record(db, action="plate.availability", actor=buyer, target=plate, detail=detail)
+    return out
 
 
-def purchase(db: Session, buyer: User, raw_plate: str, purpose: str, case_reference: str, idempotency_key: str) -> Purchase:
+def _similar_plates(db: Session, buyer: User, plate: str, purpose: str) -> tuple[list[str], bool]:
+    """The closest plates this buyer could look up, and whether there were more than fit. A suppressed
+    plate is left out silently, as if it had never been seen."""
+    found = []
+    for p in similar.candidates(db, plate):
+        if is_suppressed(db, p) or _latest_sellable_sighting(db, buyer, p, purpose, {})[0] is None:
+            continue
+        if len(found) == similar.MAX_RESULTS:
+            return found, True
+        found.append(p)
+    return found, False
+
+
+def purchase(db: Session, buyer: User, raw_plate: str, purpose: str, case_reference: str, idempotency_key: str,
+             searched_plate: str | None = None) -> Purchase:
+    """Deliver the latest sighting of exactly ``raw_plate``. ``searched_plate`` is what the buyer typed when
+    they picked this plate from the similar ones; it only goes in the audit log."""
     require_verified_buyer(buyer, purpose)
     plate = normalize_plate(raw_plate)
+    picked = {}
+    if searched_plate is not None and (typed := normalize_plate(searched_plate)) != plate:
+        picked = {"searched_plate": typed}
 
     prior = db.execute(select(Purchase).where(Purchase.buyer_id == buyer.id,
                                               Purchase.idempotency_key == idempotency_key)).scalar_one_or_none()
@@ -253,7 +280,7 @@ def purchase(db: Session, buyer: User, raw_plate: str, purpose: str, case_refere
 
     audit.record(db, action="purchase.completed", actor=buyer, target=plate, detail={
         "purchase_id": p.id, "purpose": purpose, "case_reference": case_reference, "sighting_id": sighting.id,
-        "price_cents": q.price_cents, "denied": dict(denied)})
+        "price_cents": q.price_cents, "denied": dict(denied), **picked})
     db.flush()
     return p
 
