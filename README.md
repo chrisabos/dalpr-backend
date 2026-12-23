@@ -148,7 +148,7 @@ use Stripe PaymentIntents for buyers and Stripe Connect Express + Transfers for 
 | buyer | `GET /v1/purchases` | your own purchase history, no locations |
 | buyer | `GET /v1/purchases/{id}` | the one delivered sighting (audited), with `photo_url` when a photo is kept |
 | buyer | `GET /v1/purchases/{id}/photo` | the vehicle photo for that sighting, to check the read (audited) |
-| contributor | `PUT /v1/sightings/{id}/photo` | raw `image/jpeg` body ≤ 300 KB for one of your own sightings |
+| contributor | `PUT /v1/sightings/{id}/photo` | raw `image/jpeg` body ≤ 300 KB for one of your own sightings; optional `X-Plate-Box: x1,y1,x2,y2` (fractions of the photo) keeps the plate sharp in the face check |
 | camera key | `POST /v1/device/metrics` | daily totals: miles driven (meters), seconds online / moving / reading, plates confirmed / saved. Larger value per day is kept; no positions |
 | camera key | `POST /v1/device/tuning` | counts per settings bundle in (plates found, read, seconds), bundles to run out (`app/tuning.py`) |
 | contributor | `GET /v1/me/metrics?days=30` | your cameras' miles and hours: last 7 days, all time, per day |
@@ -350,7 +350,8 @@ Older cameras don't send them and count as locked. `db.ADDED_COLUMNS` adds the c
   about 2 GB at most) caps the store. Files live in the `training` volume, under `frames/`.
 - **No faces in photos.** Devices blur faces before a photo is saved. The server checks again: every upload
   is decoded, run through the same YuNet face detector (`app/faces.py`), any face found is pixelated and
-  blurred, and the photo is re-encoded without metadata before it is stored. Photos over `PHOTO_MAX_PIXELS`
+  blurred, and the photo is re-encoded without metadata before it is stored. The plate is kept sharp even if the
+  detector mistakes it for a face, unless it is sure (score 0.8 or more) there is a face on it. Photos over `PHOTO_MAX_PIXELS`
   (1280×1280) are refused before decoding. A face the server had to blur is audited
   (`sighting.photo_faces_blurred`) so devices that skip the blur stand out. If the detector can't run the
   upload gets 503 and the device retries; a production server refuses to start without it.

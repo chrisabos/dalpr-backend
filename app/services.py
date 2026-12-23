@@ -263,14 +263,14 @@ def within_retention(s: Sighting, now: datetime | None = None) -> bool:
     return s.observed_at >= (now or utcnow()) - timedelta(days=days)
 
 
-def upload_photo(db: Session, contributor: User, sighting_id: str, data: bytes) -> dict:
+def upload_photo(db: Session, contributor: User, sighting_id: str, data: bytes, plate_box=None) -> dict:
     s = db.get(Sighting, sighting_id)
     if s is None or s.contributor_id != contributor.id:
         raise ServiceError(404, "not_found", "sighting not found")
     if s.status == SightingStatus.rejected or not within_retention(s):
         raise ServiceError(410, "gone", "sighting is no longer kept")
     try:
-        result, faces_blurred = photos.attach(db, s, data)
+        result, faces_blurred = photos.attach(db, s, data, plate_box)
     except photos.PhotoError as e:
         raise ServiceError(e.status, e.code, e.message)
     training.collect(db, s)

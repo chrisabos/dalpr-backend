@@ -7,12 +7,16 @@ metadata a modified client might have added). Only the result is stored.
 
 * Detector: YuNet (``data/face_detection_yunet_2023mar.onnx``, MIT license, see
   ``data/YUNET_LICENSE.txt``), through OpenCV's ``cv2.FaceDetectorYN``.
-* Tuned to over-blur, like the device. The server doesn't know where the plate is, so it can't
-  protect it; YuNet doesn't fire on plates in practice, and the device already protects it.
+* Tuned to over-blur, like the device.
+* The plate stays sharp: at this low threshold YuNet now and then takes a plate, or a few characters
+  on it, for a face. The caller says where the plate is (``photos.plate_area``) and that area is kept,
+  unless the detector is sure (``SURE_SCORE``) that there is a face on it: then the face is blurred,
+  plate or not, because the server can't trust the sender's word for what is there.
 * Fail closed: if the detector can't run, the upload is refused with 503 and the device keeps the
   photo and tries again later.
 
-Keep this file's detection and blurring in step with ``device/faces.py``.
+Keep this file's detection and blurring in step with ``device/faces.py`` (which always keeps the plate:
+it has just read it).
 """
 from __future__ import annotations
 
@@ -22,6 +26,7 @@ from pathlib import Path
 MODEL = Path(__file__).parent / "data" / "face_detection_yunet_2023mar.onnx"
 
 SCORE_THRESHOLD = 0.5     # YuNet's own default is 0.9; lower = blur more, miss less
+SURE_SCORE = 0.8          # clear faces score 0.84 or more; false alarms on plates scored 0.5 to 0.73 in tests
 NMS_THRESHOLD = 0.3
 MIN_DETECT_WIDTH = 960    # enlarge smaller images to this width before detecting (finds small faces)
 MAX_UPSCALE = 3.0
@@ -60,8 +65,8 @@ def available() -> bool:
         return False
 
 
-def detect(img) -> list[tuple[int, int, int, int]]:
-    """Face boxes (x1, y1, x2, y2) in ``img``'s pixel coordinates."""
+def detect(img) -> list[tuple[int, int, int, int, float]]:
+    """Faces as (x1, y1, x2, y2, score), in ``img``'s pixel coordinates."""
     import cv2
 
     if img is None or not hasattr(img, "shape") or img.ndim != 3 or img.shape[0] < 8 or img.shape[1] < 8:
@@ -83,7 +88,7 @@ def detect(img) -> list[tuple[int, int, int, int]]:
         x1, y1 = max(0, int(x)), max(0, int(y))
         x2, y2 = min(w, int(x + fw + 0.999)), min(h, int(y + fh + 0.999))
         if x2 > x1 and y2 > y1:
-            out.append((x1, y1, x2, y2))
+            out.append((x1, y1, x2, y2, float(f[14])))
     return out
 
 
@@ -91,6 +96,10 @@ def _widen(box, w: int, h: int, margin: float) -> tuple[int, int, int, int]:
     x1, y1, x2, y2 = box
     mx, my = (x2 - x1) * margin, (y2 - y1) * margin
     return max(0, int(x1 - mx)), max(0, int(y1 - my)), min(w, int(x2 + mx + 0.999)), min(h, int(y2 + my + 0.999))
+
+
+def _overlap(a, b) -> bool:
+    return min(a[2], b[2]) > max(a[0], b[0]) and min(a[3], b[3]) > max(a[1], b[1])
 
 
 def obscure(img, boxes, protect=None):
@@ -126,5 +135,8 @@ def blur_faces(img, plate_box=None) -> tuple[object, int]:
 
     Raises FaceCheckUnavailable if the detector can't run: the caller must then drop the photo.
     """
-    boxes = detect(img)
-    return obscure(img, boxes, plate_box), len(boxes)
+    found = detect(img)
+    on_plate = [f[:4] for f in found if plate_box and f[4] >= SURE_SCORE and _overlap(f, plate_box)]
+    obscure(img, [f[:4] for f in found if f[:4] not in on_plate], plate_box)
+    obscure(img, on_plate)
+    return img, len(found)

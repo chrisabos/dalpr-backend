@@ -15,7 +15,8 @@ Rules (the same ones the sighting data follows, plus "latest only"):
   is in the audit log.
 * No faces: devices blur faces before a photo is saved, and the server checks again. Every
   upload is decoded, run through the face detector (``faces.py``), any face found is blurred, and
-  the photo is re-encoded without metadata; only that result is stored. If the check can't run,
+  the photo is re-encoded without metadata. The plate itself is kept sharp (``plate_area``). Only the
+  result is stored. If the check can't run,
   the upload is refused (503) and the device retries later. Photos larger than
   ``PHOTO_MAX_PIXELS`` are refused before decoding.
 * Files are stored on local disk under ``PHOTO_DIR`` (a Docker volume in production), named by
@@ -24,6 +25,7 @@ Rules (the same ones the sighting data follows, plus "latest only"):
 """
 from __future__ import annotations
 
+import math
 import os
 import re
 import time
@@ -36,6 +38,7 @@ from .config import settings
 from .models import Sighting
 
 _ID = re.compile(r"^[0-9a-f]{32}$")
+MAX_PLATE_SHARE = 0.25  # of the photo's area; a plate is about 5%, more if the edge of the view cut the photo
 
 
 class PhotoError(Exception):
@@ -87,8 +90,44 @@ def _jpeg_size(data: bytes) -> tuple[int, int] | None:
     return None
 
 
-def clean(data: bytes, max_pixels: int | None = None, quality: int | None = None) -> tuple[bytes, int]:
-    """Decode, blur any face, re-encode without metadata. Returns (jpeg, faces blurred)."""
+def parse_plate_box(value: str | None) -> tuple[float, float, float, float] | None:
+    """The camera's ``X-Plate-Box`` header: where the plate is, "x1,y1,x2,y2" as fractions of the photo.
+
+    None if it is missing or isn't plausible for a plate photo (a plate is about a quarter of the
+    photo's width), so a sender can't mark most of the picture as "plate".
+    """
+    try:
+        x1, y1, x2, y2 = (float(v) for v in (value or "").split(","))
+    except ValueError:
+        return None
+    if not (0 <= x1 < x2 <= 1 and 0 <= y1 < y2 <= 1) or (x2 - x1) * (y2 - y1) > MAX_PLATE_SHARE:
+        return None
+    return x1, y1, x2, y2
+
+
+def plate_area(w: int, h: int, box: tuple[float, float, float, float] | None = None) -> tuple[int, int, int, int] | None:
+    """The plate's pixel box in a ``w`` x ``h`` plate photo, to keep it sharp when faces are blurred.
+
+    ``box`` is what the camera said. Cameras before that header existed crop every photo the same way
+    (``context_box`` in dalpr-device's ``device/photo.py``): 5:3, a quarter of it the plate's width,
+    the plate in the middle and 70% of the way down. A photo of another shape was cut off by the edge
+    of the camera's view, so the plate could be anywhere: None.
+    """
+    if box is None:
+        if abs(w / h - 5 / 3) > 0.04:
+            return None
+        half_h = w / 16 / h  # plates are about 2:1
+        box = (0.375, 0.7 - half_h, 0.625, 0.7 + half_h)
+    x1, y1, x2, y2 = box
+    return int(x1 * w), int(y1 * h), math.ceil(x2 * w), math.ceil(y2 * h)
+
+
+def clean(data: bytes, max_pixels: int | None = None, quality: int | None = None, *, keep_plate: bool = False,
+          plate_box=None) -> tuple[bytes, int]:
+    """Decode, blur any face, re-encode without metadata. Returns (jpeg, faces blurred).
+
+    ``keep_plate``: this is a camera's plate photo, so keep the plate in it sharp (``plate_area``).
+    """
     import cv2
     import numpy as np
 
@@ -105,7 +144,7 @@ def clean(data: bytes, max_pixels: int | None = None, quality: int | None = None
     if img is None:
         raise PhotoError(422, "not_jpeg", "photo could not be decoded")
     try:
-        img, n = faces.blur_faces(img)
+        img, n = faces.blur_faces(img, plate_area(w, h, plate_box) if keep_plate else None)
     except faces.FaceCheckUnavailable:
         raise PhotoError(503, "face_check_unavailable", "photos can't be checked for faces right now; retry later")
     ok, buf = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, quality,
@@ -131,7 +170,7 @@ def delete_file(ref: str | None) -> None:
         pass
 
 
-def attach(db: Session, s: Sighting, data: bytes) -> tuple[str, int]:
+def attach(db: Session, s: Sighting, data: bytes, plate_box=None) -> tuple[str, int]:
     """Store ``data`` as the photo of sighting ``s`` and enforce one photo per plate.
 
     Returns ("stored" or "already_stored", faces the server blurred). Raises PhotoError 409 if a newer sighting of the plate
@@ -145,7 +184,7 @@ def attach(db: Session, s: Sighting, data: bytes) -> tuple[str, int]:
         Sighting.observed_at > s.observed_at).limit(1)).scalar_one_or_none()
     if newer:
         raise PhotoError(409, "newer_photo_exists", "a newer photo of this plate is already stored")
-    data, faces_blurred = clean(data)  # only a face-checked, re-encoded photo is ever written
+    data, faces_blurred = clean(data, keep_plate=True, plate_box=plate_box)  # only a face-checked, re-encoded photo is ever written
     # Write to a temp name then rename, so a half-written file is never served.
     final = _path(s.id)
     tmp = final.with_suffix(".tmp")
