@@ -70,7 +70,8 @@ _PORTAL_HEADERS = {
 
 # The public home page and the shared sign-in page (app/site/) get the same strict headers.
 _SITE_DIR = Path(__file__).parent / "site"
-_SITE_PATHS = ("/", "/index.html", "/site.css", "/signin", "/signin/", "/signin/index.html", "/signin/signin.js")
+_SITE_PATHS = ("/", "/index.html", "/site.css", "/signin", "/signin/", "/signin/index.html", "/signin/signin.js",
+               "/transparency", "/transparency/")
 
 
 @app.middleware("http")
@@ -105,6 +106,16 @@ def signin_page():
 @app.get("/signin/signin.js", include_in_schema=False)
 def signin_js():
     return FileResponse(_SITE_DIR / "signin" / "signin.js", media_type="text/javascript")
+
+
+@app.get("/transparency", include_in_schema=False)
+def transparency_root():
+    return RedirectResponse("/transparency/", status_code=308)
+
+
+@app.get("/transparency/", include_in_schema=False)
+def transparency_page():
+    return FileResponse(_SITE_DIR / "transparency" / "index.html", media_type="text/html")
 
 
 @app.get("/portal", include_in_schema=False)

@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="description" content="What Distributed ALPR collects, how long it is kept, which police agencies have access, and how many legal demands we receive.">
+<title>Transparency · Distributed ALPR</title>
+<link rel="stylesheet" href="/site.css">
+</head>
+<body>
+<header class="site-top">
+  <a class="logo" href="/">Distributed ALPR</a>
+  <nav class="site-nav" aria-label="Sections">
+    <a href="#numbers">Numbers</a>
+    <a href="#access">Access</a>
+    <a href="#kept">What we keep</a>
+    <a href="#demands">Legal demands</a>
+    <a class="btn small" href="/signin/">Sign in</a>
+  </nav>
+</header>
+
+<main class="report">
+  <section class="hero">
+    <div class="wrap">
+      <h1>Transparency report</h1>
+      <p class="lead">Our cameras record the license plates of people who are not suspected of anything. This page
+        says what we collect, how long we keep it, which police agencies can search it, and who has demanded
+        data from us.</p>
+      <p>Period covered: <mark>To confirm: dates</mark>. Last updated: <mark>To confirm: date</mark>.
+        <mark>To confirm: we update this page every quarter.</mark></p>
+    </div>
+  </section>
+
+  <section id="numbers" class="band">
+    <div class="wrap">
+      <h2>The numbers</h2>
+      <div class="two">
+        <div>
+          <h3>Police use</h3>
+          <table>
+            <thead><tr><th scope="col">This period</th><th scope="col">Count</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">Agencies with access today</th><td>0</td></tr>
+              <tr><th scope="row">Lookups that returned a sighting</th><td><mark>To confirm</mark></td></tr>
+              <tr><th scope="row">Lookups that were refused or found nothing</th><td><mark>To confirm</mark></td></tr>
+              <tr><th scope="row">Plates added to hotlists</th><td><mark>To confirm</mark></td></tr>
+              <tr><th scope="row">Hotlist alerts sent</th><td><mark>To confirm</mark></td></tr>
+            </tbody>
+          </table>
+          <p>No police agency has access yet. We will name each one here when it does.</p>
+        </div>
+        <div>
+          <h3>Legal demands for data</h3>
+          <table>
+            <thead><tr><th scope="col">Type</th><th scope="col">Received</th><th scope="col">Data given</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">Subpoenas</th><td><mark>To confirm</mark></td><td><mark>To confirm</mark></td></tr>
+              <tr><th scope="row">Court orders</th><td><mark>To confirm</mark></td><td><mark>To confirm</mark></td></tr>
+              <tr><th scope="row">Search warrants</th><td><mark>To confirm</mark></td><td><mark>To confirm</mark></td></tr>
+              <tr><th scope="row">Emergency requests</th><td><mark>To confirm</mark></td><td><mark>To confirm</mark></td></tr>
+              <tr><th scope="row">Other requests</th><td><mark>To confirm</mark></td><td><mark>To confirm</mark></td></tr>
+            </tbody>
+          </table>
+          <p>"Data given" counts demands where we handed over some or all of what was asked for. The law can forbid
+            us to report some demands, so this table covers only those we are allowed to report.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="access" class="split">
+    <div class="wrap two">
+      <div>
+        <h2>What police agencies can see</h2>
+        <p>We verify an agency before it can see any data. Officers and agency administrators then sign in with their
+          own account and an authenticator app. An agency can also connect its own systems with a key.</p>
+        <ul class="ticks">
+          <li><strong>Lookup.</strong> An officer enters a plate, a purpose and a case number, and gets the most recent
+            sighting: time, location and, if we have one, a photo.</li>
+          <li><strong>Hotlist.</strong> An agency lists a plate for 7 to 30 days, with a reason and a case number. It
+            gets an alert when a camera sees the plate, at most once every 15 minutes.</li>
+          <li><strong>Accepted hotlist reasons.</strong> Stolen vehicle, stolen plate, AMBER alert, Silver Alert,
+            missing person, felony warrant or wanted suspect.</li>
+        </ul>
+        <p>Lookups and hotlist changes go in a log that shows if an entry is changed or removed. We check that a
+          case number was entered. We do not check that the case is real.</p>
+      </div>
+      <div>
+        <h2>Who else can see data</h2>
+        <ul class="ticks">
+          <li><strong>Our staff</strong> can see recent sightings, a map of where plates were read, photos that need
+            review and the lookups agencies have made. They use this to run the service and catch bad data.</li>
+          <li><strong>Drivers</strong> own their cameras and could see what their own camera reads. We never tell them
+            which agency used a sighting, or that a plate is on a hotlist.</li>
+          <li><strong>Our hosting company</strong>, Linode (Akamai), runs the server the data is stored on.</li>
+        </ul>
+        <p><mark>To confirm: we do not sell or give sightings to anyone except verified police agencies, apart from
+          the legal demands counted above.</mark></p>
+        <p><mark>To confirm: whether federal agencies, or agencies from other states, can get access.</mark></p>
+      </div>
+    </div>
+  </section>
+
+  <section id="kept" class="band">
+    <div class="wrap">
+      <h2>What we keep, and for how long</h2>
+      <table class="stack">
+        <thead><tr><th scope="col">Data</th><th scope="col">What it includes</th><th scope="col">How long</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">Sightings</th><td>Plate, time, location, and which driver's camera saw it</td>
+            <td>21 days, then deleted automatically</td></tr>
+          <tr><th scope="row">Photos for review</th><td>A picture of the vehicle, with detected faces blurred. Only the
+            newest photo of each plate is kept here.</td><td>Deleted with the sighting, or sooner</td></tr>
+          <tr><th scope="row">Database backups</th><td>Nightly copies, which include sightings but not photos</td>
+            <td>About a week, so a deleted sighting can remain in a backup for about a week longer</td></tr>
+          <tr><th scope="row">Training images</th><td>Copies of vehicle photos, used to teach our software to read plates.
+            The plate is visible, and staff type in what it says. After 21 days we no longer hold the time, place or
+            driver with the image.</td><td>No end date. We stop collecting at 20,000 images.</td></tr>
+          <tr><th scope="row">Lookups, hotlists and the activity log</th><td>The plate, who searched, why, and the case
+            number. These have no location, but they do show that an agency was interested in a plate.</td>
+            <td>No end date, so that searches can be checked later</td></tr>
+          <tr><th scope="row">Driver accounts</th><td>Email, home state, earnings, and each camera's daily miles and
+            hours, without locations</td><td>No end date</td></tr>
+        </tbody>
+      </table>
+      <p>Cameras do not record in Maine, New Hampshire or Arkansas, or within about 2 km of them. Our server also
+        refuses sightings from those areas.</p>
+    </div>
+  </section>
+
+  <section class="split">
+    <div class="wrap two">
+      <div id="demands">
+        <h2>How we handle legal demands</h2>
+        <p>This covers subpoenas, warrants and other demands made outside the normal police portal.</p>
+        <ul class="ticks">
+          <li><mark>To confirm: we read every demand and push back on any that is invalid or too broad.</mark></li>
+          <li><mark>To confirm: we hand over only what the law requires.</mark></li>
+          <li><mark>To confirm: we tell the people affected when the law allows and we can identify them.</mark></li>
+          <li><mark>To confirm: we count every demand on this page when the law allows.</mark></li>
+        </ul>
+        <p>We usually don't know who owns a plate, so we often can't tell the person ourselves. Once a sighting and its
+          backups are deleted, we can't produce it for anyone.</p>
+      </div>
+      <div>
+        <h2>What our safeguards don't do</h2>
+        <ul class="ticks">
+          <li>One lookup returns one sighting. An agency that searches again later, or keeps a plate on a hotlist, can
+            collect several over time.</li>
+          <li>Once an agency receives a sighting, its own rules decide how long it keeps that copy.</li>
+          <li>Cameras misread plates. Officers should check the photo before acting, but not every sighting has one.</li>
+          <li>A location can be out of date. If a camera has lost its GPS signal, we give its last known position and
+            say so.</li>
+          <li>Face blurring is automatic, on the camera and again on our server. It can miss a face.</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <section id="plate" class="band">
+    <div class="wrap">
+      <h2>Ask about your plate</h2>
+      <p>You can ask us to block a plate. We then stop returning it in lookups and alerts, and delete the training images
+        we can match to it. Cameras can still read a blocked plate, and those sightings are deleted after 21 days like
+        any other.</p>
+      <p>To ask for this, or to send a legal demand or a question, contact
+        <mark>To confirm: contact email or address, and who can have a plate blocked</mark>.</p>
+      <p>Distributed ALPR is operated by Bos Projects LLC. The rules on this page are in our public code, for
+        <a href="https://github.com/chrisabos/dalpr-device">the cameras</a> and
+        <a href="https://github.com/chrisabos/dalpr-backend">the service</a>.</p>
+    </div>
+  </section>
+</main>
+
+<footer class="site-foot">
+  <div class="wrap">
+    <span>Distributed ALPR, operated by Bos Projects LLC</span>
+    <span><a href="/">Home</a> · <a href="/signin/">Sign in</a></span>
+  </div>
+</footer>
+</body>
+</html>

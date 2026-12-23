@@ -201,7 +201,9 @@ with no build step. They call the same `/v1` endpoints as the API, so every chec
 | Driver portal | `/portal/driver/` | Contributors (drivers) |
 | Operator console | `/portal/admin/` | Your own staff |
 
-The public home page is at `/` and the shared sign-in page at `/signin/` (both in `app/site/`). The home page
+The public home page is at `/` and the shared sign-in page at `/signin/` (both in `app/site/`). The transparency
+report is at `/transparency/` and is updated by hand: change it whenever retention, access or what is stored changes.
+The home page
 describes the product for agencies and drivers. `/signin/` opens the only portal an account is linked to, or
 lets the person choose when it's linked to more than one.
 
