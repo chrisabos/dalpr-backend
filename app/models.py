@@ -109,6 +109,7 @@ class Sighting(Base):
     # Added after launch; db.add_missing_columns puts them on existing databases.
     gps_locked: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1", nullable=False)
     gps_fix_age_s: Mapped[float | None] = mapped_column(Float)
+    bundle_id: Mapped[str | None] = mapped_column(String(32))  # camera settings it was read with (app/tuning.py)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
     __table_args__ = (
@@ -442,3 +443,51 @@ class DeviceMetricDay(Base):
     plates_confirmed: Mapped[int] = mapped_column(Integer, default=0)
     plates_saved: Mapped[int] = mapped_column(Integer, default=0)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+# ---------------------------------------------------------------- camera tuning (app/tuning.py)
+
+class TuningState(Base):
+    """One row: is tuning on, and which round is it."""
+    __tablename__ = "tuning_state"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    round: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+
+
+class TuningBundle(Base):
+    """A bundle of camera settings in one round. ``settings`` holds only what differs from the camera's defaults."""
+    __tablename__ = "tuning_bundles"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    round: Mapped[int] = mapped_column(Integer, index=True)
+    position: Mapped[int] = mapped_column(Integer, default=0)
+    is_best: Mapped[bool] = mapped_column(Boolean, default=False)  # the best so far, which the others try to beat
+    settings: Mapped[dict] = mapped_column(JSON, default=dict)
+    change: Mapped[str] = mapped_column(String(128), default="")
+    # running; won, worse, no_difference, fewer_found, unsupported, stopped (trials); kept, beaten (the best)
+    status: Mapped[str] = mapped_column(String(16), index=True)
+    # Reviews of sightings that have been purged since. The rest are in tuning_reviews.
+    past_reviewed: Mapped[int] = mapped_column(Integer, default=0)
+    past_right: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime)
+
+
+class TuningCount(Base):
+    """One camera's running totals for a bundle: plates its first scan found, how many of those it read, and
+    seconds spent reading. No plates, times or positions."""
+    __tablename__ = "tuning_counts"
+    bundle_id: Mapped[str] = mapped_column(ForeignKey("tuning_bundles.id"), primary_key=True)
+    device_id: Mapped[str] = mapped_column(ForeignKey("devices.id"), primary_key=True)
+    run_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    found: Mapped[int] = mapped_column(BigInteger, default=0)
+    read: Mapped[int] = mapped_column(BigInteger, default=0)
+    seconds: Mapped[int] = mapped_column(BigInteger, default=0)
+
+
+class TuningReview(Base):
+    """Was this sighting's plate read correctly? Folded into the bundle's totals when the sighting is purged."""
+    __tablename__ = "tuning_reviews"
+    sighting_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    bundle_id: Mapped[str] = mapped_column(ForeignKey("tuning_bundles.id"), index=True)
+    right: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)

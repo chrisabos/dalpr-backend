@@ -30,6 +30,7 @@
       <button type="button" data-tab="map">Scan map</button>
       <button type="button" data-tab="recent">Latest plates</button>
       <button type="button" data-tab="training">Training images</button>
+      <button type="button" data-tab="tuning">Camera tuning</button>
       <button type="button" data-tab="agencies">Agencies</button>
       <button type="button" data-tab="flagged">Flagged sightings</button>
       <button type="button" data-tab="suppress">Suppressed plates</button>
@@ -82,6 +83,27 @@
         </div>
         <p class="muted">The newest reads from every camera, whatever their status. Opening this list and each photo is logged. Reject a misread so it's never sold or paid.</p>
         <div id="recent-body"></div>
+      </div>
+    </section>
+
+    <section id="tab-tuning" class="tab" hidden>
+      <div class="card">
+        <div class="row">
+          <h2>Testing now</h2>
+          <button id="tuning-switch" type="button" class="secondary">Pause</button>
+        </div>
+        <p id="tuning-status" class="muted">Loading&hellip;</p>
+        <div id="tuning-now"></div>
+        <p class="muted small">Score = plates you confirmed as read right, out of all plates the camera's first scan found. Reads you haven't checked are assumed to be right as often as the ones you have. Each camera switches between these settings every 3 minutes.</p>
+        <p><button id="tuning-review" type="button">Check reads</button></p>
+      </div>
+      <div class="card">
+        <h2>Best settings so far</h2>
+        <p id="tuning-best"></p>
+      </div>
+      <div class="card">
+        <h2>Tested before</h2>
+        <div id="tuning-past"></div>
       </div>
     </section>
 

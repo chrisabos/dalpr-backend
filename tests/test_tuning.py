@@ -1,0 +1,172 @@
+"""Camera tuning: bundles out, counts and reviews in, and a climb that stops at a local maximum."""
+import pytest
+from sqlalchemy import select
+
+from app import tuning
+from app.models import Sighting, TuningBundle, TuningReview
+from app.tuning import MAX_FOUND, MAX_REVIEWED, MIN_FOUND, MIN_REVIEWED, Tally, chance_better, judge, neighbours
+from tests.conftest import ADMIN, jpeg, now_iso
+from tests.test_metrics import paired
+from tests.test_photos import put_photo
+from tests.test_training import expire, label, queue
+
+RUN = "run-00000001"
+
+
+def sync(client, dev, counts=(), run=RUN, unsupported=()):
+    r = client.post("/v1/device/tuning", headers=dev, json={
+        "run_id": run, "unsupported": list(unsupported),
+        "counts": [dict(zip(("bundle", "found", "read", "seconds"), c)) for c in counts]})
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def summary(client):
+    r = client.get("/v1/admin/tuning", headers=ADMIN)
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def read_plate(client, dev, bundle, plate="ABC123"):
+    r = client.post("/v1/sightings", headers=dev, json={"sightings": [
+        {"plate": plate, "observed_at": now_iso(5), "lat": 30.27, "lon": -97.74, "bundle": bundle}]}).json()[0]
+    assert r["result"] == "accepted", r
+    assert put_photo(client, dev, r["sighting_id"], jpeg(plate.encode())).status_code == 200
+    return r["sighting_id"]
+
+
+def test_first_plan_is_the_defaults_and_three_single_changes(client):
+    _, dev = paired(client)
+    p = sync(client, dev)
+    assert p["rotate_s"] == 180 and [len(b["settings"]) for b in p["bundles"]] == [0, 1, 1, 1]
+    assert len({next(iter(b["settings"])) for b in p["bundles"][1:]}) == 3   # three different settings
+    assert sync(client, dev) == p                                           # the same until something is decided
+
+
+def test_reviews_decide_right_or_wrong_and_survive_the_purge_as_totals(client, Session):
+    _, dev = paired(client)
+    b = sync(client, dev)["bundles"][1]["id"]
+    for i, plate in enumerate(("AAA111", "BBB222", "CCC333")):
+        read_plate(client, dev, b, plate)
+    ids = {i["guess"]: i["id"] for i in queue(client)}
+    label(client, ids["AAA111"], "AAA111")
+    label(client, ids["BBB222"], "BBB222")
+    label(client, ids["BBB222"], "BBB22Z")                                          # corrected: replaces the answer
+    client.delete(f"/v1/admin/training/images/{ids['CCC333']}", headers=ADMIN)      # couldn't read it: not confirmed
+    sync(client, dev, [(b, 10, 6, 3600)])
+
+    def row():
+        return next(x for x in summary(client)["bundles"] if x["id"] == b)
+    assert (row()["right"], row()["reviewed"], row()["found"]) == (1, 3, 10)
+    assert row()["score"] == pytest.approx(0.2)
+    expire(client, Session)
+    with Session() as db:
+        assert not db.scalars(select(TuningReview)).all() and not db.scalars(select(Sighting)).all()
+    assert (row()["right"], row()["reviewed"]) == (1, 3)
+    label(client, queue(client)[0]["id"] if queue(client) else ids["AAA111"], "ZZZ999")  # after the purge: no effect
+    assert (row()["right"], row()["reviewed"]) == (1, 3)
+
+
+def test_images_being_compared_come_first(client):
+    _, dev = paired(client)
+    b = sync(client, dev)["bundles"][0]["id"]
+    for i in range(6):
+        read_plate(client, dev, b if i % 2 else None, f"PLT{i}00")
+    assert {i["guess"] for i in queue(client)[:3]} == {"PLT100", "PLT300", "PLT500"}
+
+
+def test_unknown_bundle_is_ignored_but_the_sighting_kept(client, Session):
+    _, dev = paired(client)
+    read_plate(client, dev, "nope")
+    with Session() as db:
+        assert db.scalars(select(Sighting)).one().bundle_id is None
+    sync(client, dev, [("nope", 5, 5, 60)])
+
+
+def test_counts_only_grow_and_a_reinstalled_camera_adds_to_them(client):
+    _, dev = paired(client)
+    b = sync(client, dev)["bundles"][0]["id"]
+    sync(client, dev, [(b, 10, 5, 100)])
+    sync(client, dev, [(b, 8, 4, 90)])               # an old resend
+    sync(client, dev, [(b, 3, 9, 50)], run="run-00000002")  # can't read more than it found
+    row = summary(client)["bundles"][0]
+    assert (row["found"], row["read"]) == (13, 8)
+
+
+def test_judging():
+    best = Tally(400, 200, 36000, 60, 48)
+    assert judge(best, Tally(MIN_FOUND - 1, 149, 9000, 60, 60)) is None
+    assert judge(best, Tally(400, 390, 36000, MIN_REVIEWED - 1, 29)) is None
+    assert judge(best, Tally(400, 300, 36000, 60, 54)) == "won"
+    assert judge(best, Tally(400, 100, 36000, 60, 48)) == "worse"
+    assert judge(best, Tally(400, 201, 36000, 60, 48)) is None
+    assert judge(best, Tally(200, 190, 36000, 60, 58)) == "fewer_found"  # better share of far fewer plates
+    big = Tally(MAX_FOUND, 400, 72000, MAX_REVIEWED, 120)
+    assert judge(big, big) == "no_difference"
+    assert chance_better(best, best) == pytest.approx(0.5, abs=0.03)
+
+
+def feed(client, Session, dev, rates):
+    """One round's worth of data: ``rates(settings)`` is the share of found plates each bundle reads right."""
+    plan = sync(client, dev)["bundles"]
+    n = MAX_FOUND
+    with Session() as db:
+        for b in plan:
+            row = db.get(TuningBundle, b["id"])
+            row.past_reviewed, row.past_right = MAX_REVIEWED, MAX_REVIEWED
+        db.commit()
+    return sync(client, dev, [(b["id"], n, int(n * rates(b["settings"])), 36000) for b in plan])["bundles"]
+
+
+def test_climbs_to_the_best_bundle_and_stops(client, Session):
+    _, dev = paired(client)
+    good = {"shutter_us": 250, "min_confidence": 0.3}
+
+    def rates(s):  # each step towards ``good`` adds 10 points
+        steps = 0
+        for name, target in good.items():
+            values, default = tuning.SPACE[name]
+            steps += abs(values.index(s.get(name, default)) - values.index(target))
+        return 0.9 - 0.1 * steps - 0.1 * sum(k not in good for k in s)
+    for _ in range(60):
+        feed(client, Session, dev, rates)
+        s = summary(client)
+        if s["at_maximum"]:
+            break
+    assert s["at_maximum"] and s["bundles"][0]["settings"] == good
+    assert len(sync(client, dev)["bundles"]) == 1
+    with Session() as db:  # nothing judged was tried twice
+        judged = [tuning._key(b.settings) for b in db.scalars(select(TuningBundle)) if b.status in tuning.JUDGED and not b.is_best]
+    assert len(judged) == len(set(judged))
+
+
+def test_paused_cameras_run_only_the_best(client):
+    _, dev = paired(client)
+    best = sync(client, dev)["bundles"][0]
+    r = client.post("/v1/admin/tuning", headers=ADMIN, json={"enabled": False})
+    assert r.json()["enabled"] is False and r.json()["at_maximum"] is False
+    assert sync(client, dev)["bundles"] == [best]
+    client.post("/v1/admin/tuning", headers=ADMIN, json={"enabled": True})
+    assert len(sync(client, dev)["bundles"]) == 4
+
+
+def test_a_bundle_the_camera_cannot_run_is_dropped(client):
+    _, dev = paired(client)
+    p = sync(client, dev)["bundles"]
+    after = sync(client, dev, unsupported=[p[0]["id"], p[1]["id"]])["bundles"]
+    assert [b["id"] for b in after] == [p[0]["id"], p[2]["id"], p[3]["id"]]  # the best always stays
+
+
+def test_every_neighbour_is_one_step_and_leaves_out_defaults():
+    for s, change in neighbours({"shutter_us": 500}):
+        name = change.split(":")[0]
+        assert s.get(name) != tuning.SPACE[name][1] and set(s) <= {"shutter_us", name}
+    assert {} in [s for s, _ in neighbours({"shutter_us": 500})]
+
+
+def test_needs_a_camera_key_and_staff(client):
+    b, dev = paired(client)
+    body = {"run_id": RUN}
+    assert client.post("/v1/device/tuning", json=body).status_code == 401
+    assert b.post("/v1/device/tuning", body).status_code == 403
+    assert client.get("/v1/admin/tuning", headers=dev).status_code == 403

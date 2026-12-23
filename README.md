@@ -150,6 +150,7 @@ use Stripe PaymentIntents for buyers and Stripe Connect Express + Transfers for 
 | buyer | `GET /v1/purchases/{id}/photo` | the vehicle photo for that sighting, to check the read (audited) |
 | contributor | `PUT /v1/sightings/{id}/photo` | raw `image/jpeg` body ≤ 300 KB for one of your own sightings |
 | camera key | `POST /v1/device/metrics` | daily totals: miles driven (meters), seconds online / moving / reading, plates confirmed / saved. Larger value per day is kept; no positions |
+| camera key | `POST /v1/device/tuning` | counts per settings bundle in (plates found, read, seconds), bundles to run out (`app/tuning.py`) |
 | contributor | `GET /v1/me/metrics?days=30` | your cameras' miles and hours: last 7 days, all time, per day |
 | admin | `GET /v1/admin/contributors/{id}/metrics?days=30` | one driver's daily miles and hours (hourly pay), per camera |
 | agency | `GET /v1/agency/me` | agency name, state, alert settings (never the secret), tasking options |
@@ -160,6 +161,7 @@ use Stripe PaymentIntents for buyers and Stripe Connect Express + Transfers for 
 | admin | `GET /v1/admin/training`, `/v1/admin/training/images?labeled=`, `…/images/{id}/image` | training images: counts, the labeling queue, one image (audited) |
 | admin | `POST /v1/admin/training/images/{id}/label`, `DELETE …/images/{id}` | type an image's correct plate, or delete the image |
 | admin | `GET /v1/admin/training/export` | zip of labeled images with `train.csv` and `val.csv` (`image_path,plate_text,plate_region`) |
+| admin | `GET /v1/admin/tuning`, `POST /v1/admin/tuning {"enabled"}` | camera tuning: this round, past rounds, pause or resume |
 | admin | `POST /v1/admin/purchases/{id}/refund` | reversing ledger entries |
 | admin | `POST /v1/admin/retention/purge` | delete sightings past retention |
 | admin | `GET /v1/admin/audit`, `/v1/admin/audit/verify` | query log; verify hash chain |
@@ -277,6 +279,22 @@ agency's first administrator); flagged sightings with photos (accept or reject);
 download; suppressed plates; lookups search
 and refunds; drivers with cameras, balances and last-seen; finance totals and ledger check; the audit log with a
 chain check; and portal accounts (add staff, turn off, reset sign-in).
+
+### Camera tuning
+
+Cameras try different settings while they drive, and the server keeps what works (`app/tuning.py`). The score is
+**plates read right, as confirmed by staff, out of all plates the camera's first scan found**.
+
+- A round has the best settings so far and up to three others, each one step away in one setting. Cameras fetch
+  them when they start with internet, switch between them every 3 minutes, and report counts only.
+- Staff check reads in the *Training images* tab. Reads from the current round come first. Typing the same plate the
+  camera read counts as right. Typing another plate, or deleting an image nobody can read, counts as not right.
+- A bundle is judged once it and the best each have 150 plates found and 30 reads checked. It wins when it is at least 95%
+  likely to be better, and is dropped when it is at most 10% likely, still unclear at 800 found and 150 checked, or finding
+  under 75% as many plates per hour as the best.
+- When no single step helps any more, cameras run the best settings. The *Camera tuning* tab shows all of this and has a
+  pause button.
+- To add a setting, add it to `SPACE` here and to `TUNABLE` in dalpr-device `device/tuning.py`.
 
 ### Page security
 

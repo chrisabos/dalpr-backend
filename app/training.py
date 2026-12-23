@@ -26,12 +26,12 @@ import time
 import zipfile
 from pathlib import Path
 
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
 from . import jurisdiction, photos
 from .config import settings
-from .models import Sighting, SuppressedPlate, TrainingImage, new_id
+from .models import Sighting, SuppressedPlate, TrainingImage, TuningBundle, new_id
 
 _ID = re.compile(r"^[0-9a-f]{32}$")
 _NO_DATE = 315_532_800  # 1980-01-01, the earliest date a zip can hold
@@ -154,15 +154,18 @@ def summary(db: Session) -> dict:
 
 
 def listing(db: Session, labeled: bool, limit: int, after: str | None = None) -> list[dict]:
-    """Images to label (those that still have the camera's guess first), or ones already labeled
-    (by id; ``after`` is the last id of the page before)."""
+    """Images to label (first those read with settings being compared now, see app/tuning.py, then those that
+    still have the camera's guess), or ones already labeled (by id; ``after`` is the last id of the page before)."""
     q = (select(TrainingImage, Sighting.plate, Sighting.plate_region, Sighting.confidence)
          .join(Sighting, Sighting.id == TrainingImage.sighting_id, isouter=True)
          .where(~TrainingImage.deleted).limit(min(max(limit, 1), 200)))
     if labeled:
         q = q.where(TrainingImage.plate.is_not(None), TrainingImage.id > (after or "")).order_by(TrainingImage.id)
     else:
-        q = q.where(TrainingImage.plate.is_(None)).order_by(TrainingImage.sighting_id.is_(None), TrainingImage.id)
+        # Ids are random, so within the first group no bundle is favored.
+        compared = Sighting.bundle_id.in_(select(TuningBundle.id).where(TuningBundle.status == "running"))
+        q = q.where(TrainingImage.plate.is_(None)).order_by(
+            case((compared, 0), else_=1), TrainingImage.sighting_id.is_(None), TrainingImage.id)
     return [{"id": t.id, "plate": t.plate, "plate_region": t.plate_region, "guess": guess,
              "guess_region": region, "guess_confidence": conf,
              "image_url": f"/v1/admin/training/images/{t.id}/image"} for t, guess, region, conf in db.execute(q)]

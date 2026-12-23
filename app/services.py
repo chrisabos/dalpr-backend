@@ -9,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
-from . import audit, geo, jurisdiction, payments, photos, pricing, training
+from . import audit, geo, jurisdiction, payments, photos, pricing, training, tuning
 from .config import settings
 from .db import utcnow
 from .models import (
@@ -122,7 +122,8 @@ def ingest_sighting(db: Session, contributor: User, data: dict) -> tuple[str, Si
                  # Photos arrive only via upload_photo; a client-supplied image_ref is ignored (never a path).
                  image_ref=None, status=status, flag_reason=flag_reason,
                  client_report_id=data.get("client_report_id"),
-                 gps_locked=data.get("gps_locked", True) is not False, gps_fix_age_s=data.get("gps_fix_age_s"))
+                 gps_locked=data.get("gps_locked", True) is not False, gps_fix_age_s=data.get("gps_fix_age_s"),
+                 bundle_id=tuning.bundle_for(db, data.get("bundle")))
     db.add(s)
     db.flush()
     return status.value, s, flag_reason
@@ -413,6 +414,7 @@ def purge_expired(db: Session, actor: User | None = None, now: datetime | None =
     db.flush()
     orphans = photos.sweep_orphans(db)
     training.unlink_purged(db)
+    tuning.fold_purged(db)
     training.sweep_orphans(db)
     audit.record(db, action="retention.purge", actor=actor,
                  detail={"deleted_by_jurisdiction": counts, "photos_deleted": len(photo_files) + orphans})

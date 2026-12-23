@@ -14,7 +14,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from starlette.background import BackgroundTask
 
-from . import audit, services, taskings, training
+from . import audit, services, taskings, training, tuning
 from .auth import get_db, get_session_factory, hash_key, new_api_key, require_role
 from .db import init_db, utcnow
 from .models import (
@@ -463,6 +463,7 @@ def label_training_image(image_id: str, body: TrainingLabelIn, actor=Depends(adm
         training.delete(db, row)
         audit.record(db, action="training.image_deleted", actor=actor, target=image_id, detail={"reason": "suppressed"})
         return {"result": "deleted_suppressed"}
+    tuning.record_review(db, row.sighting_id, plate)
     row.plate, row.plate_region = plate, (body.plate_region or "").upper() or None
     # The plate itself stays out of the audit log, which is kept forever.
     audit.record(db, action="training.image_labeled", actor=actor, target=image_id)
@@ -471,7 +472,10 @@ def label_training_image(image_id: str, body: TrainingLabelIn, actor=Depends(adm
 
 @app.delete("/v1/admin/training/images/{image_id}")
 def delete_training_image(image_id: str, actor=Depends(admin), db: Session = Depends(get_db)):
-    training.delete(db, _training_image(db, image_id))
+    row = _training_image(db, image_id)
+    if row.plate is None:  # deleted instead of labeled: staff couldn't confirm the camera's read
+        tuning.record_review(db, row.sighting_id, None)
+    training.delete(db, row)
     audit.record(db, action="training.image_deleted", actor=actor, target=image_id, detail={"reason": "staff"})
     return {"result": "deleted"}
 
@@ -490,6 +494,21 @@ def export_training(actor=Depends(admin), db: Session = Depends(get_db)):
         raise
     return FileResponse(f.name, media_type="application/zip", filename="plate-training-images.zip",
                         headers={"Cache-Control": "private, no-store"}, background=BackgroundTask(os.unlink, f.name))
+
+
+# ---------------------------------------------------------------- camera tuning (app/tuning.py)
+
+@app.get("/v1/admin/tuning")
+def tuning_summary(_=Depends(admin), db: Session = Depends(get_db)):
+    return tuning.summary(db)
+
+
+@app.post("/v1/admin/tuning")
+def tuning_switch(body: tuning.TuningStateIn, actor=Depends(admin), db: Session = Depends(get_db)):
+    """Pause or resume. While paused, cameras run only the best bundle so far."""
+    tuning.set_enabled(db, body.enabled)
+    audit.record(db, action="tuning.resumed" if body.enabled else "tuning.paused", actor=actor)
+    return tuning.summary(db)
 
 
 @app.post("/v1/admin/purchases/{purchase_id}/refund")
