@@ -174,3 +174,28 @@ def test_every_purchase_and_view_is_audited(client):
     done = next(e for e in client.get("/v1/admin/audit", params={"actor_id": buyer_id}, headers=ADMIN).json()
                 if e["action"] == "purchase.completed")
     assert done["detail"]["case_reference"] == "CASE-42" and done["detail"]["purpose"] == "vehicle_repossession"
+
+
+def test_lookups_are_free_unless_switched_on(client, monkeypatch):
+    from app import payments
+    from app.config import Settings, settings
+    monkeypatch.delenv("LOOKUPS_FREE")
+    assert Settings().lookups_free  # the default, whatever PRICE_CENTS says
+    monkeypatch.setattr(settings, "lookups_free", True)
+    payments.provider.fail_next_charge = True  # a free lookup must not reach the payment provider
+    try:
+        c, _ = make_contributor(client, "a@example.com")
+        report(client, c)
+        b, _ = make_buyer(client)
+        avail = client.get("/v1/plates/ABC123/availability", params={"purpose": "vehicle_repossession"}, headers=b).json()
+        assert avail["available"] and avail["price_cents"] == 0
+        r = buy(client, b)
+        assert r.status_code == 201 and r.json()["price_cents"] == 0
+        pid = r.json()["purchase_id"]
+        assert client.get(f"/v1/purchases/{pid}", headers=b).json()["sighting"]
+        assert client.get("/v1/me/balance", headers=c).json()["total_cents"] == 0
+        assert client.post(f"/v1/admin/purchases/{pid}/refund", json={"reason": "mistake"}, headers=ADMIN).status_code == 200
+        fin = client.get("/v1/admin/finance", headers=ADMIN).json()
+        assert fin["gross_sales_cents"] == 0 and fin["ledger_balanced"]
+    finally:
+        payments.provider.fail_next_charge = False

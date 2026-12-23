@@ -163,6 +163,8 @@
 
   // ------------------------------------------------------------------ plate lookup
 
+  const price = (cents) => (cents ? money(cents) : "Free");
+
   async function checkPlate(ev) {
     ev.preventDefault();
     const f = ev.target, out = $("lookup-result");
@@ -172,12 +174,12 @@
       const a = await api("GET", `/v1/plates/${encodeURIComponent(plate)}/availability?purpose=${encodeURIComponent(purpose)}`);
       if (!a.available) {
         out.replaceChildren(el("p", {}, el("span", { class: "plate" }, a.plate),
-          ` has no sighting you can buy from the last ${a.lookback_days} days.`));
+          ` has no sighting available from the last ${a.lookback_days} days.`));
       } else {
         const form = el("form", { class: "grid" },
           el("label", {}, "Case number", el("input", { name: "case_reference", required: true, minlength: 3, maxlength: 128 })),
-          el("div", { class: "actions" }, el("button", { type: "submit" }, `Buy latest sighting (${money(a.price_cents)})`)));
-        form.addEventListener("submit", (e) => buy(e, a.plate, purpose, a.price_cents));
+          el("div", { class: "actions" }, el("button", { type: "submit" }, `Show latest sighting (${price(a.price_cents).toLowerCase()})`)));
+        form.addEventListener("submit", (e) => lookUp(e, a.plate, purpose, a.price_cents));
         out.replaceChildren(
           el("p", {}, el("span", { class: "plate" }, a.plate), ` was seen in the last ${a.lookback_days} days.`),
           form);
@@ -186,13 +188,13 @@
     } catch (e) { fail(e); }
   }
 
-  async function buy(ev, plate, purpose, price) {
+  async function lookUp(ev, plate, purpose, cents) {
     ev.preventDefault();
     const f = ev.target, caseRef = f.case_reference.value.trim();
-    if (!window.confirm(`Buy the latest sighting of ${plate} for ${money(price)} under case ${caseRef}?`)) return;
+    if (!window.confirm(`Show the latest sighting of ${plate} under case ${caseRef}? ${cents ? `This costs ${money(cents)}.` : "It's free."} The lookup is logged.`)) return;
     const btn = f.querySelector("button[type=submit]");
     btn.disabled = true;
-    // One key per click on Buy: a retried request can't charge twice.
+    // One key per lookup: a retried request can't charge twice.
     f.dataset.idem = f.dataset.idem || crypto.randomUUID().replace(/-/g, "");
     try {
       const p = await api("POST", "/v1/purchases", { plate, purpose, case_reference: caseRef, idempotency_key: f.dataset.idem });
@@ -214,7 +216,7 @@
       const rows = await api("GET", "/v1/purchases");
       $("purchases-body").replaceChildren(...rows.map((p) => el("tr", { class: "clickable", onclick: () => openPurchase(p.purchase_id) },
         el("td", {}, when(p.created_at)), el("td", { class: "plate" }, p.plate), el("td", {}, label(p.purpose)),
-        el("td", {}, p.case_reference), el("td", {}, money(p.price_cents)),
+        el("td", {}, p.case_reference), el("td", {}, price(p.price_cents)),
         el("td", { class: `status-${p.status}` }, label(p.status)),
         el("td", {}, el("button", { type: "button", class: "link" }, "Open")))));
       $("purchases-empty").hidden = rows.length > 0;
@@ -229,8 +231,8 @@
       box.replaceChildren(
         el("div", { class: "row" }, el("h2", {}, "Lookup ", el("span", { class: "plate" }, p.plate)),
            el("button", { type: "button", class: "secondary", onclick: () => { box.hidden = true; clearPhotos(); } }, "Close")),
-        facts([["Purpose", label(p.purpose)], ["Case", p.case_reference], ["Price", money(p.price_cents)],
-               ["Status", label(p.status)], ["Bought", when(p.created_at)]]),
+        facts([["Purpose", label(p.purpose)], ["Case", p.case_reference], ["Price", price(p.price_cents)],
+               ["Status", label(p.status)], ["Looked up", when(p.created_at)]]),
         p.purged ? el("p", { class: "muted" }, "This sighting has passed its retention period and was deleted.")
                  : sightingBlock(p.sighting, p.photo_url));
       box.hidden = false;
@@ -272,7 +274,7 @@
     try {
       const u = await api("GET", "/v1/agency/usage");
       $("usage-body").replaceChildren(
-        el("p", {}, `${u.active_hotlist} plates on the hotlist now. A lookup costs ${money(u.price_cents)}.`),
+        el("p", {}, `${u.active_hotlist} plates on the hotlist now. ${u.price_cents ? `A lookup costs ${money(u.price_cents)}.` : "Lookups are free for now."}`),
         P.table(["Month", "Lookups", "Refunded", "Lookup charges", "Hotlist alerts"],
           u.months.map((m) => el("tr", {}, el("td", {}, m.month), el("td", {}, String(m.lookups)), el("td", {}, String(m.refunded)),
                                  el("td", {}, money(m.amount_cents)), el("td", {}, String(m.alerts)))),

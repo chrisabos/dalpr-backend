@@ -109,6 +109,10 @@ Auth is an `X-API-Key` header. Signup returns a key once; only its hash is store
 
 ## How money flows
 
+**Lookups are free for now, and driver pay isn't open yet.** While `LOOKUPS_FREE` is on (the default), no
+agency is charged and no driver earns from a lookup. The rest of this section describes what happens once
+`LOOKUPS_FREE=0` is set on the server.
+
 Flat price per lookup (`PRICE_CENTS`). Platform fee = `max(PLATFORM_MIN_FEE_CENTS, PLATFORM_TAKE_RATE_BPS
 of price)`. The rest goes to the contributor who reported the sighting that was sold. Earnings are held
 `EARNINGS_HOLD_DAYS` (chargeback/fraud window), then can be paid out once they reach `MIN_PAYOUT_CENTS`.

@@ -15,7 +15,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from . import accounts, audit, metrics, services, taskings
+from . import accounts, audit, metrics, pricing, services, taskings
 from .auth import current_user, get_db, hash_key, new_api_key, require_role
 from .config import settings
 from .db import utcnow
@@ -538,7 +538,7 @@ def agency_usage(user=Depends(agency_member), db: Session = Depends(get_db)):
     active = db.scalar(select(func.count()).select_from(Tasking).where(
         Tasking.agency_id == user.id, Tasking.status == TaskingStatus.active))
     return {"months": [{"month": k, **months[k], "alerts": alerts.get(k, 0)} for k in keys],
-            "active_hotlist": int(active or 0), "price_cents": settings.price_cents,
+            "active_hotlist": int(active or 0), "price_cents": pricing.quote().price_cents,
             "invoices": [], "billing_connected": False}
 
 

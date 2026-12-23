@@ -222,8 +222,10 @@ def purchase(db: Session, buyer: User, raw_plate: str, purpose: str, case_refere
 
     q = pricing.quote()
     try:
-        charge_ref = payments.provider.charge(customer_ref=buyer.id, amount_cents=q.price_cents,
-                                              idempotency_key=idempotency_key, description=f"plate lookup {plate}")
+        # A free lookup never reaches the payment provider and moves no money in the ledger.
+        charge_ref = payments.provider.charge(
+            customer_ref=buyer.id, amount_cents=q.price_cents, idempotency_key=idempotency_key,
+            description=f"plate lookup {plate}") if q.price_cents else "free"
     except payments.PaymentError as e:
         audit.record(db, action="purchase.payment_failed", actor=buyer, target=plate, detail={"error": str(e)})
         raise ServiceError(402, "payment_failed", str(e))
@@ -240,8 +242,9 @@ def purchase(db: Session, buyer: User, raw_plate: str, purpose: str, case_refere
     shares = pricing.split(q.contributor_pool_cents, {sighting.contributor_id: 1})
     txn = new_id()
     available_at = utcnow() + timedelta(days=settings.earnings_hold_days)
-    db.add(LedgerEntry(txn_id=txn, account=f"buyer:{buyer.id}", amount_cents=-q.price_cents, kind="purchase", purchase_id=p.id))
-    db.add(LedgerEntry(txn_id=txn, account="platform:revenue", amount_cents=q.platform_fee_cents, kind="purchase", purchase_id=p.id))
+    if q.price_cents:
+        db.add(LedgerEntry(txn_id=txn, account=f"buyer:{buyer.id}", amount_cents=-q.price_cents, kind="purchase", purchase_id=p.id))
+        db.add(LedgerEntry(txn_id=txn, account="platform:revenue", amount_cents=q.platform_fee_cents, kind="purchase", purchase_id=p.id))
     for cid, amt in shares.items():
         if amt:
             db.add(LedgerEntry(txn_id=txn, account=f"contributor:{cid}", amount_cents=amt, kind="earning",
@@ -332,7 +335,8 @@ def refund_purchase(db: Session, admin: User, purchase_id: str, reason: str) -> 
         raise ServiceError(404, "not_found", "purchase not found")
     if p.status == PurchaseStatus.refunded:
         return p
-    payments.provider.refund(charge_ref=p.payment_ref, amount_cents=p.price_cents)
+    if p.price_cents:
+        payments.provider.refund(charge_ref=p.payment_ref, amount_cents=p.price_cents)
     txn = new_id()
     for e in db.execute(select(LedgerEntry).where(LedgerEntry.purchase_id == p.id)).scalars().all():
         db.add(LedgerEntry(txn_id=txn, account=e.account, amount_cents=-e.amount_cents, kind="refund",

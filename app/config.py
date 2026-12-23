@@ -40,6 +40,9 @@ class Settings:
     # business settings: their defaults are the real ones, published here so anyone can check them.
 
     # --- Pricing (all in cents) ---
+    # Lookups are free while there is no pricing model. This overrides PRICE_CENTS, so nobody is charged and
+    # drivers earn nothing from lookups. Set LOOKUPS_FREE=0 in deploy/business.env to start charging.
+    lookups_free: bool = field(default_factory=lambda: os.environ.get("LOOKUPS_FREE", "1") != "0")
     # Flat price per lookup. A lookup delivers only the plate's single most recent sighting.
     price_cents: int = field(default_factory=lambda: _env_int("PRICE_CENTS", 500))
     # Platform keeps max(min fee, take rate * price). The remainder is the contributor pool.
