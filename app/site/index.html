@@ -19,6 +19,7 @@
     <a href="#agencies">Agencies</a>
     <a href="#drivers">Drivers</a>
     <a href="#safeguards">Safeguards</a>
+    <a href="#open">Open source</a>
     <a class="btn small" href="/signin/">Sign in</a>
   </nav>
 </header>
@@ -153,18 +154,28 @@
           blurs again before storing it.</p></div>
         <div><h3>State rules built in</h3><p>Cameras stop uploading in states where collection isn't allowed, and
           plates can be suppressed on request.</p></div>
-        <div><h3>Open source</h3><p>The camera software and this service are published under the AGPL, so anyone
-          can check what they do.</p></div>
+        <div><h3>A reason every time</h3><p>Every lookup and hotlist entry needs a reason and a case number.</p></div>
       </div>
     </div>
   </section>
 
-  <section class="signin-band">
-    <div class="wrap center">
-      <h2>One sign-in for everything</h2>
-      <p>Officers, agency administrators and drivers all sign in in the same place. If your account is linked to
-        more than one portal, you choose which to open.</p>
-      <a class="btn" href="/signin/">Sign in</a>
+  <section id="open" class="open-band">
+    <div class="wrap">
+      <h2>Don't take our word for it. Read the code.</h2>
+      <p class="lead">Technology that reads license plates should be open to inspection. The software in our cameras
+        and the service behind this site are open source, so residents, reporters, city councils and police agencies
+        can check what we say here against what the code does.</p>
+      <div class="grid3">
+        <div><h3>What the camera records</h3><p>See how it reads a plate, what it saves, how it blurs faces and where
+          it stops uploading. The build guide, parts list and case design are there too.</p>
+          <a href="https://github.com/chrisabos/dalpr-device">Read the camera code</a></div>
+        <div><h3>What the service does with it</h3><p>See who can search, what a search returns and when sightings are
+          deleted.</p>
+          <a href="https://github.com/chrisabos/dalpr-backend">Read the service code</a></div>
+        <div><h3>How searches are logged</h3><p>Each log entry is locked to the one before it, so a changed or deleted
+          entry shows. See exactly how that works.</p>
+          <a href="https://github.com/chrisabos/dalpr-backend/blob/main/app/audit.py">Read the audit log code</a></div>
+      </div>
     </div>
   </section>
 </main>
