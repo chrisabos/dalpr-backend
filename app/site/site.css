@@ -103,6 +103,12 @@ h3 { font-size: 22px; line-height: 1.25; margin: 0 0 6px; }
 .road { fill: var(--road); }
 .cut { fill: var(--cut, #ffe600); }
 .cut-line { stroke: var(--cut, #ffe600); }
+/* The camera's scan of the plate: green, because it has to show on both the black and the yellow car. */
+.beam { fill: #16a34a; opacity: .28; }
+.scan { fill: none; stroke: #16a34a; }
+.sweep { opacity: 0; }
+@media (prefers-reduced-motion: no-preference) { .sweep { animation: sweep 3.2s ease-in-out infinite; } }
+@keyframes sweep { 0%, 100% { opacity: 1; transform: none; } 50% { opacity: 1; transform: translateY(26px); } }
 
 .open-band { padding: clamp(64px, 8vw, 112px) 0; background: var(--open); color: #fff; }
 .open-band h2 { max-width: 900px; }
