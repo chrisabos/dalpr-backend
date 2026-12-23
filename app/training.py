@@ -112,7 +112,7 @@ def sweep_orphans(db: Session) -> int:
     keep = {f"{i}.jpg" for (i,) in db.execute(select(TrainingImage.id).where(~TrainingImage.deleted))}
     n = 0
     for p in Path(settings.training_dir).glob("*"):
-        if p.name not in keep and time.time() - p.stat().st_mtime > 3600:
+        if p.is_file() and p.name not in keep and time.time() - p.stat().st_mtime > 3600:
             p.unlink(missing_ok=True)
             n += 1
     return n

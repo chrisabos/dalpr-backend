@@ -131,6 +131,13 @@ class TrainingImage(Base):
     deleted: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
 
 
+class TrainingFrame(Base):
+    """A whole camera frame kept to train plate reading (app/frames.py). Only an id: nothing here says
+    when, where or by whom it was taken."""
+    __tablename__ = "training_frames"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+
+
 class SuppressedPlate(Base):
     """Plates that are never sold: e.g. protected persons, opt-outs, court orders."""
     __tablename__ = "suppressed_plates"
