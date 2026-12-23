@@ -142,7 +142,7 @@ def test_face_model_is_bundled_and_loads():
 
 def test_server_blurs_faces_the_device_missed_and_audits_it(client, photo_dir, monkeypatch):
     import cv2
-    monkeypatch.setattr(faces, "detect", lambda img: [(20, 20, 80, 90)])
+    monkeypatch.setattr(faces, "detect", lambda img: [(20, 20, 80, 90, 0.9)])
     rng = np.random.default_rng(2)
     img = rng.integers(0, 255, (192, 320, 3), dtype=np.uint8)
     c, _ = make_contributor(client, "f@example.com")
@@ -195,3 +195,68 @@ def test_production_refuses_to_start_without_face_check(monkeypatch):
     s.app_env = "production"
     with pytest.raises(RuntimeError, match="face detector"):
         s.check_production()
+
+
+# A false alarm of the face check on the plate must not blur the plate.
+
+PLATE = (120, 114, 200, 154)      # where the camera's crop puts the plate in a 320x192 photo
+
+
+def _uploaded(client, photo_dir, monkeypatch, found, headers=None, size=(320, 192)):
+    """(sent, stored) pixels of a photo in which the face check finds ``found``."""
+    import cv2
+    monkeypatch.setattr(faces, "detect", lambda img: found)
+    img = cv2.resize(np.random.default_rng(3).integers(0, 255, (size[1] // 8, size[0] // 8, 3), dtype=np.uint8), size,
+                     interpolation=cv2.INTER_NEAREST)
+    c, _ = make_contributor(client, "p@example.com")
+    sid = report(client, c)["sighting_id"]
+    data = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 95])[1].tobytes()
+    assert put_photo(client, {**c, **(headers or {})}, sid, data).status_code == 200
+    return img, cv2.imread(str(photo_dir / f"{sid}.jpg"))
+
+
+def _sharp(sent, stored, box):
+    x1, y1, x2, y2 = box
+    return stored[y1:y2, x1:x2].std() > sent[y1:y2, x1:x2].std() * 0.7
+
+
+def test_false_alarm_on_the_plate_leaves_it_sharp(client, photo_dir, monkeypatch):
+    sent, stored = _uploaded(client, photo_dir, monkeypatch, [(110, 90, 210, 180, 0.52)])
+    assert _sharp(sent, stored, PLATE)
+    assert not _sharp(sent, stored, (115, 70, 205, 105))      # the rest of what it found is still blurred
+
+
+def test_clear_face_on_the_plate_is_blurred(client, photo_dir, monkeypatch):
+    sent, stored = _uploaded(client, photo_dir, monkeypatch, [(110, 90, 210, 180, 0.88)])
+    assert not _sharp(sent, stored, PLATE)
+
+
+def test_clear_face_next_to_the_plate_is_blurred_and_the_plate_kept(client, photo_dir, monkeypatch):
+    sent, stored = _uploaded(client, photo_dir, monkeypatch, [(60, 100, 118, 160, 0.9)])
+    assert _sharp(sent, stored, PLATE) and not _sharp(sent, stored, (60, 100, 108, 160))
+
+
+def test_camera_says_where_the_plate_is(client, photo_dir, monkeypatch):
+    # A photo cut off by the edge of the camera's view: the usual place would be wrong.
+    sent, stored = _uploaded(client, photo_dir, monkeypatch, [(100, 0, 220, 60, 0.6)], size=(320, 120),
+                             headers={"X-Plate-Box": "0.375,0.0,0.625,0.3334"})
+    assert _sharp(sent, stored, (120, 0, 200, 40))
+
+
+def test_plate_unknown_in_a_cut_off_photo_means_blur(client, photo_dir, monkeypatch):
+    sent, stored = _uploaded(client, photo_dir, monkeypatch, [(100, 0, 220, 60, 0.6)], size=(320, 120))
+    assert not _sharp(sent, stored, (120, 0, 200, 40))
+
+
+def test_plate_box_header_must_be_plausible():
+    assert photos.parse_plate_box("0.375,0.6,0.625,0.8") == (0.375, 0.6, 0.625, 0.8)
+    for bad in (None, "", "1,2,3", "a,b,c,d", "nan,0,1,1", "0,0,1,1", "0.5,0.5,0.4,0.6", "-0.1,0,0.2,0.2", "0,0,0.2,inf"):
+        assert photos.parse_plate_box(bad) is None
+
+
+def test_whole_pictures_get_no_plate_area(monkeypatch):
+    seen = []
+    monkeypatch.setattr(faces, "blur_faces", lambda img, plate_box=None: (seen.append(plate_box), (img, 0))[1])
+    photos.clean(jpeg(b"car"))
+    photos.clean(jpeg(b"car"), keep_plate=True)
+    assert seen[0] is None and seen[1] == (120, 114, 200, 155)

@@ -14,7 +14,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from starlette.background import BackgroundTask
 
-from . import audit, services, taskings, training
+from . import audit, photos, services, taskings, training
 from .auth import get_db, get_session_factory, hash_key, new_api_key, require_role
 from .db import init_db, utcnow
 from .models import (
@@ -188,7 +188,8 @@ def submit_sightings(body: SightingBatch, background: BackgroundTasks, user=Depe
 
 @app.put("/v1/sightings/{sighting_id}/photo")
 async def upload_photo(sighting_id: str, request: Request, user=Depends(contributor), db: Session = Depends(get_db)):
-    """Raw JPEG body (Content-Type: image/jpeg). One photo per plate: only the newest is kept."""
+    """Raw JPEG body (Content-Type: image/jpeg). One photo per plate: only the newest is kept.
+    Optional X-Plate-Box: where the plate is (photos.parse_plate_box), so the face check keeps it sharp."""
     from .config import settings
     if request.headers.get("content-type", "").split(";")[0].strip() != "image/jpeg":
         raise HTTPException(415, "send the photo as image/jpeg")
@@ -197,7 +198,8 @@ async def upload_photo(sighting_id: str, request: Request, user=Depends(contribu
         body += chunk
         if len(body) > settings.photo_max_bytes:
             raise HTTPException(413, f"photo larger than {settings.photo_max_bytes} bytes")
-    return await run_in_threadpool(services.upload_photo, db, user, sighting_id, bytes(body))
+    return await run_in_threadpool(services.upload_photo, db, user, sighting_id, bytes(body),
+                                   photos.parse_plate_box(request.headers.get("x-plate-box")))
 
 
 def _note_upload(device, kept) -> None:
@@ -403,7 +405,6 @@ def flagged(_=Depends(admin), db: Session = Depends(get_db)):
 
 @app.get("/v1/admin/sightings/{sighting_id}/photo")
 def admin_photo(sighting_id: str, actor=Depends(admin), db: Session = Depends(get_db)):
-    from . import photos
     s = db.get(Sighting, sighting_id)
     data = photos.read(s.image_ref) if s is not None and s.image_ref else None
     if data is None:
