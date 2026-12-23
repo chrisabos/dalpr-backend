@@ -94,7 +94,7 @@ def site_css():
 
 # The brand typeface (self-hosted, so no visitor's address goes to a font service) and the tab icon.
 # Named one by one, so nothing else in the folder is served.
-_BRAND_FILES = {"hanken-grotesk.woff2": "font/woff2", "favicon.svg": "image/svg+xml"}
+_BRAND_FILES = {"hanken-grotesk.woff2": "font/woff2", "favicon.svg": "image/svg+xml", "theme.js": "text/javascript"}
 
 
 @app.get("/brand/{name}", include_in_schema=False)
@@ -102,7 +102,8 @@ def brand_file(name: str):
     if name not in _BRAND_FILES:
         raise HTTPException(404)
     return FileResponse(_SITE_DIR / "brand" / name, media_type=_BRAND_FILES[name], headers={
-        "Cache-Control": "public, max-age=604800", "X-Content-Type-Options": "nosniff"})
+        # Scripts are checked for changes on every load, like the pages that use them.
+        "Cache-Control": "no-cache" if name.endswith(".js") else "public, max-age=604800", "X-Content-Type-Options": "nosniff"})
 
 
 @app.get("/signin", include_in_schema=False)

@@ -5,11 +5,13 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <meta name="description" content="Distributed ALPR: plate sightings from volunteer drivers' dash cameras, for verified police agencies, with every search logged.">
-<meta name="theme-color" content="#ffe600">
+<meta name="theme-color" content="#ffe600" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#161614" media="(prefers-color-scheme: dark)">
 <title>dalpr.com · Distributed ALPR</title>
 <link rel="icon" href="/brand/favicon.svg" type="image/svg+xml">
 <link rel="preload" href="/brand/hanken-grotesk.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/site.css">
+<script src="/brand/theme.js"></script>
 </head>
 <body>
 <header class="site-top">
@@ -40,13 +42,13 @@
           </div>
         </div>
       <svg class="car" aria-hidden="true" viewBox="18 12 318 330">
-        <path d="M62 128 L92 34 Q98 16 118 16 H236 Q256 16 262 34 L292 128 Z" fill="#111"/>
-        <path d="M88 118 L110 46 Q113 38 122 38 H232 Q241 38 244 46 L266 118 Z" fill="#fff"/>
+        <path d="M62 128 L92 34 Q98 16 118 16 H236 Q256 16 262 34 L292 128 Z" class="art"/>
+        <path d="M88 118 L110 46 Q113 38 122 38 H232 Q241 38 244 46 L266 118 Z" class="in"/>
         <path d="M150 118 L190 38 H214 L174 118 Z" fill="#ffe600"/>
-        <path d="M22 166 Q22 122 66 122 H288 Q332 122 332 166 V312 H22 Z" fill="#111"/>
-        <path d="M38 312 H90 V342 H38 Z M264 312 H316 V342 H264 Z" fill="#111"/>
+        <path d="M22 166 Q22 122 66 122 H288 Q332 122 332 166 V312 H22 Z" class="art"/>
+        <path d="M38 312 H90 V342 H38 Z M264 312 H316 V342 H264 Z" class="art"/>
         <rect x="36" y="150" width="46" height="26" rx="5" fill="#d3261c"/><rect x="272" y="150" width="46" height="26" rx="5" fill="#d3261c"/>
-        <rect x="22" y="290" width="310" height="7" fill="#ffe600"/>
+        <rect x="22" y="290" width="310" height="7" class="cut"/>
         <rect x="96" y="176" width="162" height="86" rx="9" fill="#fff"/>
         <rect x="102" y="182" width="150" height="74" rx="5" fill="none" stroke="#111" stroke-width="2.5"/>
         <text x="177" y="233" text-anchor="middle" font-weight="800" font-size="35" letter-spacing="1" fill="#111">DALPR</text>
@@ -63,11 +65,11 @@
           <h3>Drivers build a camera</h3>
           <p>A Raspberry Pi, a camera module and a GPS receiver in a 3D-printed case on the dashboard. It reads plates
             on the device and blurs faces before a photo is saved.</p></li>
-        <li><svg class="icon" aria-hidden="true" viewBox="2 2 72 50"><rect x="4" y="8" width="68" height="38" rx="5" fill="#fff" stroke="#111" stroke-width="3"/><rect x="13" y="19" width="50" height="16" fill="#ffe600"/><path d="M17 27 H59" stroke="#111" stroke-width="6" stroke-dasharray="6 3"/></svg>
+        <li><svg class="icon" aria-hidden="true" viewBox="2 2 72 50"><rect x="4" y="8" width="68" height="38" rx="5" class="in art-line" stroke-width="3"/><rect x="13" y="19" width="50" height="16" fill="#ffe600"/><path d="M17 27 H59" stroke="#111" stroke-width="6" stroke-dasharray="6 3"/></svg>
           <h3>Sightings are uploaded</h3>
           <p>Each sighting is a plate, a time and a location, with a photo for review. Sightings are kept for a
             limited time and then deleted automatically.</p></li>
-        <li><svg class="icon" aria-hidden="true" viewBox="2 2 72 50"><rect x="8" y="4" width="60" height="38" rx="4" fill="#111"/><rect x="14" y="10" width="48" height="26" fill="#fff"/><rect x="19" y="15" width="24" height="6" fill="#ffe600"/><rect x="19" y="26" width="36" height="4" fill="#111"/><rect x="2" y="45" width="72" height="6" rx="2" fill="#111"/></svg>
+        <li><svg class="icon" aria-hidden="true" viewBox="2 2 72 50"><rect x="8" y="4" width="60" height="38" rx="4" class="art"/><rect x="14" y="10" width="48" height="26" class="in"/><rect x="19" y="15" width="24" height="6" fill="#ffe600"/><rect x="19" y="26" width="36" height="4" class="art"/><rect x="2" y="45" width="72" height="6" rx="2" class="art"/></svg>
           <h3>Agencies search and get alerts</h3>
           <p>A verified agency adds plates to a hotlist for alerts, or looks up a plate's most recent sighting. Each
             search needs a reason and a case number.</p></li>
@@ -106,21 +108,21 @@
   <section id="drivers" class="yellow">
     <div class="wrap two">
       <svg class="dash" aria-hidden="true" viewBox="0 0 520 400">
-        <path d="M0 330 L78 34 Q86 6 116 6 H404 Q434 6 442 34 L520 330 Z" fill="#111"/>
-        <path d="M34 306 L100 50 Q104 32 122 32 H398 Q416 32 420 50 L486 306 Z" fill="#fff"/>
-        <path d="M200 306 L244 176 H276 L320 306 Z" fill="#f1f1ec"/>
-        <path d="M256 190 H264 L266 214 H254 Z M252 232 H268 L272 268 H248 Z" fill="#111"/>
-        <path d="M61 200 H459" stroke="#111" stroke-width="5"/>
-        <path d="M322 226 L330 200 Q333 191 342 191 H384 Q393 191 396 200 L404 226 Q412 228 412 238 V274 H314 V238 Q314 228 322 226 Z M320 274 H338 V286 H320 Z M388 274 H406 V286 H388 Z" fill="#111"/>
-        <path d="M333 224 L339 205 Q340 201 345 201 H381 Q386 201 387 205 L393 224 Z" fill="#ffe600"/>
+        <path d="M0 330 L78 34 Q86 6 116 6 H404 Q434 6 442 34 L520 330 Z" class="art"/>
+        <path d="M34 306 L100 50 Q104 32 122 32 H398 Q416 32 420 50 L486 306 Z" class="in"/>
+        <path d="M200 306 L244 176 H276 L320 306 Z" class="road"/>
+        <path d="M256 190 H264 L266 214 H254 Z M252 232 H268 L272 268 H248 Z" class="art"/>
+        <path d="M61 200 H459" class="art-line" stroke-width="5"/>
+        <path d="M322 226 L330 200 Q333 191 342 191 H384 Q393 191 396 200 L404 226 Q412 228 412 238 V274 H314 V238 Q314 228 322 226 Z M320 274 H338 V286 H320 Z M388 274 H406 V286 H388 Z" class="art"/>
+        <path d="M333 224 L339 205 Q340 201 345 201 H381 Q386 201 387 205 L393 224 Z" class="cut"/>
         <rect x="342" y="241" width="42" height="20" rx="3" fill="#fff"/><path d="M348 251 H379" stroke="#111" stroke-width="6" stroke-dasharray="5 3"/>
         <path d="M319 234 H333 V243 H319 Z M393 234 H407 V243 H393 Z" fill="#d3261c"/>
-        <path d="M249 30 H271 V66 H249 Z" fill="#111"/>
-        <rect x="204" y="62" width="112" height="76" rx="12" fill="#111"/>
-        <circle cx="260" cy="100" r="25" fill="#fff"/><circle cx="260" cy="100" r="11" fill="#111"/>
-        <circle cx="301" cy="77" r="4.5" fill="#ffe600"/>
-        <path d="M0 330 H520 V400 H0 Z" fill="#111"/>
-        <path d="M24 348 H496" stroke="#ffe600" stroke-width="6"/>
+        <path d="M249 30 H271 V66 H249 Z" class="art"/>
+        <rect x="204" y="62" width="112" height="76" rx="12" class="art"/>
+        <circle cx="260" cy="100" r="25" class="in"/><circle cx="260" cy="100" r="11" class="art"/>
+        <circle cx="301" cy="77" r="4.5" class="cut"/>
+        <path d="M0 330 H520 V400 H0 Z" class="art"/>
+        <path d="M24 348 H496" class="cut-line" stroke-width="6"/>
       </svg>
       <div>
         <h2>For drivers</h2>

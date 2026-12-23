@@ -30,6 +30,10 @@ def test_home_and_signin_pages_are_served_with_strict_headers(client):
     assert "font-src 'self'" in r.headers["content-security-policy"]
     assert client.get("/brand/hanken-grotesk.woff2").headers["content-type"] == "font/woff2"
     assert client.get("/brand/favicon.svg").headers["content-type"].startswith("image/svg+xml")
+    theme = client.get("/brand/theme.js")
+    assert theme.headers["content-type"].startswith("text/javascript") and theme.headers["cache-control"] == "no-cache"
+    for page in ("/", "/signin/", "/portal/", "/portal/driver/", "/portal/admin/"):
+        assert '<script src="/brand/theme.js">' in client.get(page).text
     assert client.get("/brand/HANKEN_GROTESK_LICENSE.txt").status_code == 404
     s = client.get("/signin/")
     assert s.status_code == 200 and "/portal/common.js" in s.text and "signin.js" in s.text
