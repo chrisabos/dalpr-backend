@@ -2,17 +2,20 @@
 
 The camera sends per-day totals (``POST /v1/device/metrics``); each field only grows during a day, so
 the server keeps the larger of what it has and what it is sent. Values are checked against what a day
-can hold, because driver pay may be based on them. Moving time against online time shows whether a
+can hold, because driver pay may be based on them. Moving time includes short stops such as red lights: the
+camera decides, using the limit the server sends back (``camera_settings``). Moving time against online time shows whether a
 camera is out driving or left running in a parked car.
 """
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from .config import settings
 from .db import utcnow
 from .models import Device, DeviceMetricDay
 
@@ -22,6 +25,16 @@ MAX_MPS = 70.0           # what a day's distance is checked against (~157 mph al
 ACCEPT_PAST_DAYS = 45    # older days are ignored (the camera keeps sending changed days only)
 FIELDS = ("meters", "online_s", "moving_s", "reading_s", "plates_confirmed", "plates_saved")
 LOW_MOVING_SHARE = 0.3   # below this share of online time spent moving: flagged in the console
+
+
+def local_today() -> date:
+    """Today where the drivers are, which is how up-to-date cameras name their days."""
+    return utcnow().replace(tzinfo=timezone.utc).astimezone(ZoneInfo(settings.driver_timezone)).date()
+
+
+def camera_settings() -> dict:
+    """How the camera should count: where its days end, and the longest stop that is still driving."""
+    return {"timezone": settings.driver_timezone, "max_stop_s": settings.max_stop_minutes * 60}
 
 
 class MetricDayIn(BaseModel):
@@ -77,11 +90,11 @@ def _view(t: dict) -> dict:
 
 
 def _since(days: int) -> str:
-    return (utcnow().date() - timedelta(days=days - 1)).isoformat()
+    return (local_today() - timedelta(days=days - 1)).isoformat()
 
 
 def totals(db: Session, device_ids: list[str], since_days: int | None = None) -> dict[str, dict]:
-    """Summed totals per device over the last ``since_days`` UTC days including today, or all time."""
+    """Summed totals per device over the last ``since_days`` days including today, or all time."""
     if not device_ids:
         return {}
     q = (select(DeviceMetricDay.device_id, *[func.coalesce(func.sum(getattr(DeviceMetricDay, f)), 0) for f in FIELDS])

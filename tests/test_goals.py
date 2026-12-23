@@ -15,8 +15,7 @@ H = 3600
 def today(monkeypatch):
     """Freeze the day the goal and the cameras' totals are worked out for."""
     def set_to(*ymd):
-        for module in (goals, metrics):
-            monkeypatch.setattr(module, "utcnow", lambda: datetime(*ymd, 15, 0))
+        monkeypatch.setattr(metrics, "utcnow", lambda: datetime(*(ymd if len(ymd) > 3 else (*ymd, 15))))
     return set_to
 
 
@@ -59,7 +58,7 @@ def test_counts_moving_time_this_month_only(client, Session, today):
     uid = choose(client, Session)
     send(client, dev, driven("2026-11-30", 9), driven("2026-12-01", 6, online=20), driven("2026-12-10", 5), driven("2026-12-16", 1))
     g = b.get("/v1/me/goal").json()
-    assert g["seconds"] == 12 * H and g["days_left"] == 16 and g["month_ends_at"] == "2027-01-01T00:00:00"
+    assert g["seconds"] == 12 * H and g["days_left"] == 16
     assert g["status"] == "behind" and g["needed_seconds"] == 28 * H
     assert g["needed_per_day_seconds"] == 29 * H / 16  # today's hour is part of today's share
     assert [m["reached_on"] for m in g["milestones"]] == ["2026-12-10", None, None, None]
@@ -110,3 +109,27 @@ def test_new_select_driver_has_no_past_months(client, Session, today):
     choose(client, Session, since=datetime(2026, 12, 3))
     g = b.get("/v1/me/goal").json()
     assert g["past_months"] == [] and g["counted_at"] is None and g["seconds"] == 0
+
+
+def test_month_ends_at_local_midnight(client, Session, today):
+    today(2027, 1, 1, 4, 59)  # 11:59 PM on December 31 in Georgia
+    b, dev = paired(client)
+    choose(client, Session)
+    r = send(client, dev, driven("2026-12-31", 3)).json()
+    assert r["timezone"] == "America/New_York" and r["max_stop_s"] == 300
+    g = b.get("/v1/me/goal").json()
+    assert g["month"] == "2026-12" and g["seconds"] == 3 * H and g["days_left"] == 1
+    today(2027, 1, 1, 5, 0)
+    g = b.get("/v1/me/goal").json()
+    assert g["month"] == "2027-01" and g["seconds"] == 0 and g["past_months"][0]["seconds"] == 3 * H
+
+
+@pytest.mark.parametrize("version,outdated", [(None, True), ("0.9.0", True), ("0.15.9", True), ("junk", True),
+                                              ("0.16.0", False), ("1.0.0", False)])
+def test_says_when_a_camera_still_leaves_out_red_lights(client, Session, version, outdated):
+    b, _ = paired(client)
+    uid = choose(client, Session)
+    with Session() as db:
+        db.query(goals.Device).filter_by(contributor_id=uid).one().software_version = version
+        db.commit()
+    assert b.get("/v1/me/goal").json()["camera_outdated"] is outdated

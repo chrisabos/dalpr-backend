@@ -339,10 +339,10 @@
   async function loadDrivers() {
     try {
       const rows = await api("GET", "/v1/admin/contributors");
-      // Last 7 days from the cameras' own tallies. "Moving" is the share of hours on spent driving: a
+      // Last 7 days from the cameras' own tallies. "Driving" is the share of hours on spent driving, red lights included: a
       // camera left running in a parked car shows many hours on and a low share (flagged).
       const pct = (x) => (x == null ? "" : `${Math.round(x * 100)}%`);
-      $("drivers-body").replaceChildren(P.table(["Email", "Joined", "Cameras", "Last seen", "Hours on (7d)", "Moving (7d)",
+      $("drivers-body").replaceChildren(P.table(["Email", "Joined", "Cameras", "Last seen", "Hours on (7d)", "Driving (7d)",
         "Miles (7d)", "Plates/hour reading (7d)", "Sightings kept", "Balance", "Payouts set up", "Monthly goal"],
         rows.map((d) => {
           const w = d.last_7_days || {};

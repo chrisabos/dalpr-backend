@@ -705,7 +705,7 @@ def device_metrics(body: metrics.MetricsIn, request: Request, user=Depends(contr
         # camera to file the totals under. Not 401/403: cameras treat those as a bad key and stop uploading
         # plates too. 409 makes them set metrics aside and retry later while sightings keep flowing.
         raise HTTPException(409, "camera not paired: run `dalpr pair` to record this camera's miles and hours")
-    return {"ok": True, "days": metrics.record(db, device.id, body.days)}
+    return {"ok": True, "days": metrics.record(db, device.id, body.days), **metrics.camera_settings()}
 
 
 @router.post("/v1/device/tuning")

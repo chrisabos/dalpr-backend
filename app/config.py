@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 from dataclasses import dataclass, field
+from zoneinfo import ZoneInfo
 
 
 def _env_int(name: str, default: int) -> int:
@@ -99,6 +100,10 @@ class Settings:
     # --- Select drivers (app/goals.py) ---
     # Hours of driving with the camera on that make up the monthly goal.
     select_goal_hours: int = field(default_factory=lambda: _env_int("SELECT_GOAL_HOURS", 40))
+    # Sent to cameras with every metrics upload. Their days, and so the goal's months, end at midnight here.
+    driver_timezone: str = field(default_factory=lambda: os.environ.get("DRIVER_TIMEZONE", "America/New_York"))
+    # A stop up to this long (a red light) counts as driving time; a longer one counts as parked.
+    max_stop_minutes: int = field(default_factory=lambda: _env_int("MAX_STOP_MINUTES", 5))
 
     # --- Web portals (app/accounts.py) ---
     # Where people reach the portals, for links in invite and reset emails, e.g. https://app.example.com
@@ -142,6 +147,10 @@ class Settings:
             problems.append("DATABASE_URL must point at Postgres")
         if self.allow_insecure_webhooks:
             problems.append("ALLOW_INSECURE_WEBHOOKS must be off")
+        try:
+            ZoneInfo(self.driver_timezone)
+        except (OSError, ValueError, KeyError):
+            problems.append("DRIVER_TIMEZONE must be a time zone name such as America/New_York")
         missing = [n for n in BUSINESS_ENV if n not in os.environ]
         if missing:
             problems.append("business settings must be set explicitly (deploy/business.env): " + ", ".join(missing))

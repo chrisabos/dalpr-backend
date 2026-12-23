@@ -1,7 +1,7 @@
 """Cameras' daily miles and hours: stored by the larger value per day, checked, shown to the driver and staff."""
 from datetime import timedelta
 
-from app.db import utcnow
+from app.metrics import local_today
 from tests.conftest import ADMIN
 from tests.test_accounts import PW, Browser, clock  # noqa: F401  (clock fixture)
 
@@ -16,7 +16,7 @@ def paired(client, email="miles@example.com"):
 
 
 def day(offset=0):
-    return (utcnow().date() - timedelta(days=offset)).isoformat()
+    return (local_today() - timedelta(days=offset)).isoformat()
 
 
 def send(client, dev, *days):
