@@ -15,6 +15,8 @@ class Quote:
 
 def quote(s: Settings = default_settings) -> Quote:
     """Flat price per lookup (one sighting delivered)."""
+    if s.lookups_free:
+        return Quote(0, 0, 0)
     price = s.price_cents
     fee = max(s.platform_min_fee_cents, price * s.platform_take_rate_bps // 10_000)
     fee = min(fee, price)  # platform can never take more than the price

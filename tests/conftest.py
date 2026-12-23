@@ -3,7 +3,7 @@ import os
 os.environ["DATABASE_URL"] = "sqlite://"
 os.environ["ADMIN_API_KEY"] = "test-admin"
 # Made-up business numbers for the tests (not the production values, which live only on the server).
-for _k, _v in {"PRICE_CENTS": "800", "PLATFORM_MIN_FEE_CENTS": "100", "PLATFORM_TAKE_RATE_BPS": "2500",
+for _k, _v in {"LOOKUPS_FREE": "0", "PRICE_CENTS": "800", "PLATFORM_MIN_FEE_CENTS": "100", "PLATFORM_TAKE_RATE_BPS": "2500",
                "EARNINGS_HOLD_DAYS": "10", "MIN_PAYOUT_CENTS": "500", "MAX_SPEED_KMH": "300",
                "MAX_REPORTS_PER_HOUR": "1000", "MAX_PURCHASES_PER_DAY": "40"}.items():
     os.environ.setdefault(_k, _v)
