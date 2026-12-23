@@ -55,8 +55,8 @@
         stat(String(week.miles), "Miles driven, last 7 days"));
       const next = [];
       if (!devs.devices.length) next.push(el("li", {}, "Pair your first camera under ", P.link("Cameras", () => showTab("devices")), "."));
-      if (profile && !profile.payout_account_set) next.push(el("li", {}, "Set up payouts under ", P.link("Payouts", () => showTab("payouts")), " so you can cash out."));
-      if (!P.session.account.mfa_enabled) next.push(el("li", {}, "Protect your earnings with an authenticator app under ", P.link("My account", () => showTab("account")), "."));
+      if (profile && profile.payout_setup_url && !profile.payout_account_set) next.push(el("li", {}, "Set up payouts under ", P.link("Payouts", () => showTab("payouts")), " so you can cash out."));
+      if (!P.session.account.mfa_enabled) next.push(el("li", {}, "Protect your account with an authenticator app under ", P.link("My account", () => showTab("account")), "."));
       $("home-next").replaceChildren(el("h2", {}, next.length ? "Next steps" : "All set"),
         next.length ? el("ul", { class: "steps" }, next) : el("p", { class: "muted" }, "Drive as usual. Your cameras upload on their own."));
     } catch (e) { fail(e); }
@@ -183,7 +183,7 @@
       $("earnings-body").replaceChildren(P.table(["Date", "Type", "Amount", "Available from"],
         rows.map((r) => el("tr", {}, el("td", {}, when(r.created_at)), el("td", {}, label(r.kind)),
           el("td", {}, money(r.amount_cents)), el("td", {}, r.available_at ? when(r.available_at) : "")),
-        ), "No earnings yet. They appear after a sighting you reported is bought."));
+        ), "No earnings yet."));
     } catch (e) { fail(e); }
   }
 
@@ -197,7 +197,7 @@
           el("a", { href: profile.payout_setup_url, class: "button" }, profile.payout_account_set ? "Update bank details" : "Set up payouts"));
       } else if (!profile.payout_account_set) {
         setup.replaceChildren(el("p", { class: "warn" },
-          "Bank payouts open soon. Your earnings keep building up and nothing is lost; you'll get an email when you can connect your bank."));
+          "Driver pay isn't open yet, so there's nothing to set up here for now."));
       } else {
         setup.replaceChildren(el("p", {}, "Your payout account is connected."));
       }
@@ -225,7 +225,8 @@
       el("option", { value: "" }, "Choose your state"), states.map((s) => el("option", { value: s }, s)));
     P.authCard(
       el("h1", {}, "Become a driver"),
-      el("p", { class: "muted" }, "Put a camera on your dash, drive as you normally do, and earn when police buy a sighting you reported. You must be 18 or older."),
+      el("p", { class: "muted" }, "Put a camera on your dash and drive as you normally do. You must be 18 or older."),
+      el("p", { class: "warn" }, "Signing up here is unpaid for now. We're testing on the road and still building the payment system."),
       P.form([
         P.input("Your name", "name", { maxlength: 128, autocomplete: "name" }),
         P.input("Email", "email", { type: "email", required: true, autocomplete: "username" }),
