@@ -131,6 +131,9 @@ a.portal-choice .muted { margin: 0; }
 .status-flagged { color: var(--warn); } .status-rejected { color: var(--muted); text-decoration: line-through; }
 @media (max-width: 700px) { .scanmap { height: 380px; } }
 /* operator console training images */
+.frames { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 16px; margin-bottom: 12px; }
+.frames figure { margin: 0; }
+.frames .photo { margin: 0 0 8px; }
 .training-zoom { display: block; width: 100%; max-width: 640px; height: auto; border: 1px solid var(--line); border-radius: 6px; background: #e9edf2; margin-bottom: 12px; }
 .plate-entry { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 24px; letter-spacing: .1em; text-transform: uppercase; }
 #training-form .actions { flex-wrap: wrap; }

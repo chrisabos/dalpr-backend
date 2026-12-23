@@ -47,6 +47,7 @@ def init_db(bind=None) -> None:
 ADDED_COLUMNS = [
     ("sightings", "gps_locked", "BOOLEAN NOT NULL DEFAULT TRUE"),
     ("sightings", "gps_fix_age_s", "FLOAT"),
+    ("sightings", "bundle_id", "VARCHAR(32)"),
 ]
 
 

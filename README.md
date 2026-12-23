@@ -148,8 +148,9 @@ use Stripe PaymentIntents for buyers and Stripe Connect Express + Transfers for 
 | buyer | `GET /v1/purchases` | your own purchase history, no locations |
 | buyer | `GET /v1/purchases/{id}` | the one delivered sighting (audited), with `photo_url` when a photo is kept |
 | buyer | `GET /v1/purchases/{id}/photo` | the vehicle photo for that sighting, to check the read (audited) |
-| contributor | `PUT /v1/sightings/{id}/photo` | raw `image/jpeg` body ≤ 300 KB for one of your own sightings |
+| contributor | `PUT /v1/sightings/{id}/photo` | raw `image/jpeg` body ≤ 300 KB for one of your own sightings; optional `X-Plate-Box: x1,y1,x2,y2` (fractions of the photo) keeps the plate sharp in the face check |
 | camera key | `POST /v1/device/metrics` | daily totals: miles driven (meters), seconds online / moving / reading, plates confirmed / saved. Larger value per day is kept; no positions |
+| camera key | `POST /v1/device/tuning` | counts per settings bundle in (plates found, read, seconds), bundles to run out (`app/tuning.py`) |
 | contributor | `GET /v1/me/metrics?days=30` | your cameras' miles and hours: last 7 days, all time, per day |
 | admin | `GET /v1/admin/contributors/{id}/metrics?days=30` | one driver's daily miles and hours (hourly pay), per camera |
 | agency | `GET /v1/agency/me` | agency name, state, alert settings (never the secret), tasking options |
@@ -159,7 +160,10 @@ use Stripe PaymentIntents for buyers and Stripe Connect Express + Transfers for 
 | admin | `/v1/admin/sightings/flagged`, `…/review`, `…/{id}/photo` | fraud review queue, with the photo |
 | admin | `GET /v1/admin/training`, `/v1/admin/training/images?labeled=`, `…/images/{id}/image` | training images: counts, the labeling queue, one image (audited) |
 | admin | `POST /v1/admin/training/images/{id}/label`, `DELETE …/images/{id}` | type an image's correct plate, or delete the image |
+| contributor | `POST /v1/training/frames` | raw `image/jpeg` whole frame ≤ 4 MB for training only, from a paired camera (`X-Upload-Key`, `X-Captured-In`) |
+| admin | `/v1/admin/training/frames`, `…/{id}/image`, `…/export`, `DELETE …/{id}` | whole training photos: list, view, download all, delete (audited) |
 | admin | `GET /v1/admin/training/export` | zip of labeled images with `train.csv` and `val.csv` (`image_path,plate_text,plate_region`) |
+| admin | `GET /v1/admin/tuning`, `POST /v1/admin/tuning {"enabled"}` | camera tuning: this round, past rounds, pause or resume |
 | admin | `POST /v1/admin/purchases/{id}/refund` | reversing ledger entries |
 | admin | `POST /v1/admin/retention/purge` | delete sightings past retention |
 | admin | `GET /v1/admin/audit`, `/v1/admin/audit/verify` | query log; verify hash chain |
@@ -278,6 +282,22 @@ download; suppressed plates; lookups search
 and refunds; drivers with cameras, balances and last-seen; finance totals and ledger check; the audit log with a
 chain check; and portal accounts (add staff, turn off, reset sign-in).
 
+### Camera tuning
+
+Cameras try different settings while they drive, and the server keeps what works (`app/tuning.py`). The score is
+**plates read right, as confirmed by staff, out of all plates the camera's first scan found**.
+
+- A round has the best settings so far and up to three others, each one step away in one setting. Cameras fetch
+  them when they start with internet, switch between them every 3 minutes, and report counts only.
+- Staff check reads in the *Training images* tab. Reads from the current round come first. Typing the same plate the
+  camera read counts as right. Typing another plate, or deleting an image nobody can read, counts as not right.
+- A bundle is judged once it and the best each have 150 plates found and 30 reads checked. It wins when it is at least 95%
+  likely to be better, and is dropped when it is at most 10% likely, still unclear at 800 found and 150 checked, or finding
+  under 75% as many plates per hour as the best.
+- When no single step helps any more, cameras run the best settings. The *Camera tuning* tab shows all of this and has a
+  pause button.
+- To add a setting, add it to `SPACE` here and to `TUNABLE` in dalpr-device `device/tuning.py`.
+
 ### Page security
 
 Pages are sent with a strict Content-Security-Policy (own scripts only, no inline code, no framing, no third-party
@@ -321,9 +341,17 @@ Older cameras don't send them and count as locked. `db.ADDED_COLUMNS` adds the c
   `"training_images"` in the rules file). Settings: `KEEP_TRAINING_IMAGES=0` stops collecting,
   `TRAINING_MAX_IMAGES` (20,000) caps the store. Files live in the `training` Docker volume (`TRAINING_DIR`), which the
   nightly database backup doesn't include, so download the labeled set now and then.
+- **Training photos show the whole view, so nothing says where they came from.** A camera whose owner turns it on
+  sends one whole frame about once a minute while driving (`app/frames.py`). It is never a sighting, never matched to a
+  hotlist, and only staff can see it. The time, place, state, driver and camera aren't stored, and faces are blurred on the
+  camera and again here. Only paired cameras can send them, and states where collection is off or retention is shorter are
+  refused. They are kept until staff delete them. Nobody has read the plates in them, so suppressing a plate doesn't
+  remove it from these photos. Settings: `KEEP_TRAINING_FRAMES=0` stops collecting, `TRAINING_FRAMES_MAX` (2,000,
+  about 2 GB at most) caps the store. Files live in the `training` volume, under `frames/`.
 - **No faces in photos.** Devices blur faces before a photo is saved. The server checks again: every upload
   is decoded, run through the same YuNet face detector (`app/faces.py`), any face found is pixelated and
-  blurred, and the photo is re-encoded without metadata before it is stored. Photos over `PHOTO_MAX_PIXELS`
+  blurred, and the photo is re-encoded without metadata before it is stored. The plate is kept sharp even if the
+  detector mistakes it for a face, unless it is sure (score 0.8 or more) there is a face on it. Photos over `PHOTO_MAX_PIXELS`
   (1280×1280) are refused before decoding. A face the server had to blur is audited
   (`sighting.photo_faces_blurred`) so devices that skip the blur stand out. If the detector can't run the
   upload gets 503 and the device retries; a production server refuses to start without it.

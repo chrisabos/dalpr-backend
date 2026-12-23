@@ -30,6 +30,7 @@
       <button type="button" data-tab="map">Scan map</button>
       <button type="button" data-tab="recent">Latest plates</button>
       <button type="button" data-tab="training">Training images</button>
+      <button type="button" data-tab="tuning">Camera tuning</button>
       <button type="button" data-tab="agencies">Agencies</button>
       <button type="button" data-tab="flagged">Flagged sightings</button>
       <button type="button" data-tab="suppress">Suppressed plates</button>
@@ -85,6 +86,27 @@
       </div>
     </section>
 
+    <section id="tab-tuning" class="tab" hidden>
+      <div class="card">
+        <div class="row">
+          <h2>Testing now</h2>
+          <button id="tuning-switch" type="button" class="secondary">Pause</button>
+        </div>
+        <p id="tuning-status" class="muted">Loading&hellip;</p>
+        <div id="tuning-now"></div>
+        <p class="muted small">Score = plates you confirmed as read right, out of all plates the camera's first scan found. Reads you haven't checked are assumed to be right as often as the ones you have. Each camera switches between these settings every 3 minutes.</p>
+        <p><button id="tuning-review" type="button">Check reads</button></p>
+      </div>
+      <div class="card">
+        <h2>Best settings so far</h2>
+        <p id="tuning-best"></p>
+      </div>
+      <div class="card">
+        <h2>Tested before</h2>
+        <div id="tuning-past"></div>
+      </div>
+    </section>
+
     <section id="tab-training" class="tab" hidden>
       <div class="card">
         <div class="row">
@@ -115,6 +137,17 @@
         <h2>Download for training</h2>
         <p class="muted">A zip of every labeled image, with the plates in train.csv and val.csv. About 15% of plates go to val.csv, for checking the new model, and no plate is in both.</p>
         <a class="button" href="/v1/admin/training/export" download>Download labeled images</a>
+      </div>
+      <div class="card">
+        <h2>Whole photos</h2>
+        <p class="muted">Cameras with training photos turned on take one of everything they see, about once a minute while driving. They aren't plate reads, and only staff can see them.</p>
+        <p id="frames-progress" class="muted">Loading&hellip;</p>
+        <div id="frames-list" class="frames"></div>
+        <div class="actions">
+          <button id="frames-more" type="button" class="secondary" hidden>Show more</button>
+          <a id="frames-download" class="button" href="/v1/admin/training/frames/export" download hidden>Download all</a>
+        </div>
+        <p class="muted small">Kept until you delete them, with no time, place or driver. Suppressing a plate doesn't remove it from these photos, so delete any that show it.</p>
       </div>
       <p class="muted small">These images are kept after the 21 days, until you delete them. The place, time, driver and camera's read are deleted on schedule with the sighting. Viewing, labeling and downloading are logged.</p>
     </section>

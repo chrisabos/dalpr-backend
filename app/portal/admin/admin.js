@@ -12,7 +12,7 @@
 
   function onTab(name) {
     while (objectUrls.length) URL.revokeObjectURL(objectUrls.pop());
-    const load = { home: loadHome, map: loadMap, recent: loadRecent, training: startTraining, agencies: loadAgencies, flagged: loadFlagged, suppress: loadSuppressed,
+    const load = { home: loadHome, map: loadMap, recent: loadRecent, training: startTraining, tuning: loadTuning, agencies: loadAgencies, flagged: loadFlagged, suppress: loadSuppressed,
                    purchases: () => loadPurchases(""), drivers: loadDrivers, finance: loadFinance, audit: () => loadAudit({}),
                    accounts: loadAccounts, account: () => P.accountPanel($("tab-account")) }[name];
     if (load) load();
@@ -108,7 +108,37 @@
 
   async function startTraining() {
     Object.assign(training, { items: [], at: -1, done: $("training-filter").value === "done", busy: false });
-    await trainingStep(1);
+    await Promise.all([trainingStep(1), loadFrames(false)]);
+  }
+
+  // Whole photos from cameras (training only, never plate reads), a page at a time.
+  let framesAfter = "";
+  const frameUrls = [];
+
+  async function loadFrames(more) {
+    const size = 12;
+    try {
+      const r = await api("GET", `/v1/admin/training/frames?${q({ limit: size, after: more ? framesAfter : "" })}`);
+      if (!more) { while (frameUrls.length) URL.revokeObjectURL(frameUrls.pop()); $("frames-list").replaceChildren(); }
+      $("frames-progress").textContent = (r.total ? `${r.total.toLocaleString()} photo${r.total === 1 ? "" : "s"} kept.` : "No photos yet.")
+        + (!r.collecting ? " Collecting new ones is turned off."
+          : r.total >= r.max_frames ? ` The store is full (${r.max_frames.toLocaleString()} photos), so new ones aren't being kept.` : "");
+      $("frames-download").hidden = !r.total;
+      $("frames-more").hidden = r.items.length < size;
+      if (r.items.length) framesAfter = r.items[r.items.length - 1].id;
+      for (const item of r.items) {
+        const url = URL.createObjectURL(await api("GET", item.image_url));
+        frameUrls.push(url);
+        const card = el("figure", {},
+          el("a", { href: url, target: "_blank", rel: "noopener" }, el("img", { class: "photo", src: url, alt: "Whole photo from a camera" })),
+          P.action("Delete", async () => {
+            if (!window.confirm("Delete this photo? It can't be brought back.")) return;
+            await api("DELETE", `/v1/admin/training/frames/${item.id}`);
+            card.remove(); notify("Photo deleted.");
+          }, "danger"));
+        $("frames-list").append(card);
+      }
+    } catch (e) { fail(e); }
   }
 
   // Run one step at a time, so a double press of Enter can't label the next image with this plate.
@@ -178,6 +208,60 @@
       training.items.splice(training.at--, 1);
       return true;
     });
+  }
+
+  // ------------------------------------------------------------------ camera tuning
+
+  // [name, how to show a value]
+  const SETTINGS = {
+    shutter_us: ["Shutter", (v) => `1/${Math.round(1e6 / v).toLocaleString()} s`],
+    target_luma: ["Picture brightness", String],
+    lens_position: ["Sharpest at", (v) => `${Math.round(1 / v)} m`],
+    ocr_pad: ["Margin around the plate", (v) => `${Math.round(v * 100)}%`],
+    ocr_large_model: ["Larger reading model", (v) => (v ? "on" : "off")],
+    ocr_red_channel: ["Second read in red", (v) => (v ? "on" : "off")],
+    min_confidence: ["Lowest confidence kept", (v) => `${Math.round(v * 100)}%`],
+    vote_frames: ["Reads to vote over", String],
+    vote_wait_s: ["Longest wait for votes", (v) => `${v} s`],
+  };
+  const OUTCOMES = { won: "Better, now the best", worse: "Worse", no_difference: "No clear difference", fewer_found: "Found too few plates",
+                     unsupported: "Camera can't run it", stopped: "Stopped, another won", kept: "Stayed the best", beaten: "Beaten" };
+  const percent = (x) => (x == null ? "" : `${(x * 100).toFixed(1)}%`);
+  const changeText = (b) => {
+    if (b.is_best) return "Best so far";
+    const [, name, from, to] = /^(\w+): (.+) to (.+)$/.exec(b.change) || [];
+    const [title, show] = SETTINGS[name] || [name, String];
+    return `${title}: ${show(JSON.parse(from))} \u2192 ${show(JSON.parse(to))}`;
+  };
+  const tuningCells = (b) => [el("td", {}, changeText(b)), el("td", {}, percent(b.score)), el("td", {}, b.found.toLocaleString()),
+    el("td", {}, b.read.toLocaleString()), el("td", {}, `${b.right.toLocaleString()} of ${b.reviewed.toLocaleString()}`),
+    el("td", {}, b.found_per_hour == null ? "" : b.found_per_hour.toLocaleString())];
+  const TUNING_COLUMNS = ["Settings", "Score", "Found", "Read", "Right, of checked", "Found per hour"];
+
+  function showTuning(s) {
+    const reviews = s.bundles.reduce((n, b) => n + b.needs_reviews, 0);
+    $("tuning-status").textContent = !s.enabled ? "Paused. Cameras run only the best settings so far."
+      : s.at_maximum ? "No single change does better any more. Cameras run the best settings."
+      : `Round ${s.round}. ` + (reviews ? `At least ${reviews} more reads to check before anything can be decided.` : "Counting until the difference is clear.");
+    $("tuning-switch").textContent = s.enabled ? "Pause" : "Resume";
+    $("tuning-switch").dataset.enabled = s.enabled ? "1" : "";
+    $("tuning-now").replaceChildren(P.table([...TUNING_COLUMNS, "Status"], s.bundles.map((b) => {
+      const needs = [b.needs_found ? `${b.needs_found} more plates` : "", b.needs_reviews ? `${b.needs_reviews} more checks` : ""].filter(Boolean);
+      return el("tr", {}, ...tuningCells(b), el("td", { class: "small" }, needs.length ? `Needs ${needs.join(", ")}`
+        : b.chance_better == null ? "" : `${Math.round(b.chance_better * 100)}% likely better than the best`));
+    }), "Nothing yet."));
+    $("tuning-best").textContent = Object.entries({ ...s.defaults, ...s.bundles[0].settings })
+      .map(([k, v]) => { const [title, show] = SETTINGS[k] || [k, String]; return `${title}: ${show(v)}`; }).join(". ") + ".";
+    $("tuning-past").replaceChildren(P.table(["Round", ...TUNING_COLUMNS, "Result"], s.past.map((b) =>
+      el("tr", {}, el("td", {}, String(b.round)), ...tuningCells(b), el("td", {}, OUTCOMES[b.status] || b.status))), "Nothing tested yet."));
+  }
+
+  async function loadTuning() {
+    try { showTuning(await api("GET", "/v1/admin/tuning")); } catch (e) { fail(e); }
+  }
+
+  async function switchTuning() {
+    try { showTuning(await api("POST", "/v1/admin/tuning", { enabled: !$("tuning-switch").dataset.enabled })); } catch (e) { fail(e); }
   }
 
   // ------------------------------------------------------------------ agencies
@@ -398,6 +482,9 @@
     $("training-skip").addEventListener("click", () => trainingStep(1));
     $("training-back").addEventListener("click", () => trainingStep(-1));
     $("training-delete").addEventListener("click", deleteTraining);
+    $("tuning-switch").addEventListener("click", switchTuning);
+    $("tuning-review").addEventListener("click", () => showTab("training"));
+    $("frames-more").addEventListener("click", () => loadFrames(true));
     $("suppress-form").addEventListener("submit", suppress);
     $("purchase-search").addEventListener("submit", (ev) => { ev.preventDefault(); loadPurchases(ev.target.plate.value.trim()); });
     $("audit-form").addEventListener("submit", (ev) => { ev.preventDefault(); loadAudit({ target: ev.target.target.value.trim(), actor_id: ev.target.actor_id.value.trim() }); });

@@ -1,0 +1,338 @@
+"""Camera tuning: cameras try bundles of settings, staff review the reads, and the best bundle wins.
+
+The score of a bundle is the share of plates that end up read correctly:
+
+    score = plates read correctly, as confirmed by staff / plates the camera's first scan found
+
+The first scan (the plate detector, and the parts of the picture it looks at) is the same in every bundle, so
+only what happens around it changes: the camera's shutter, brightness and focus, and how found plates are read.
+Not every read gets reviewed, so the score is worked out as (read / found) x (right / reviewed).
+
+It is a climb, in rounds. A round has the best bundle so far and up to ``TRIALS`` others, each with one setting
+moved one step. A camera switches between them every few minutes, so they all see the same roads, light and
+weather, and every round counts from zero, so nothing is compared with last month's weather. A trial that is
+clearly better becomes the best and starts the next round; trials that are clearly worse, or still
+no different after a lot of data, are dropped. When no single step from the best is left to try, it is a local
+maximum: cameras then simply run it.
+
+What is kept: counts per bundle, and per reviewed sighting whether the read was right. That last link goes when
+the sighting is purged (``fold_purged``), leaving only the totals. A training image never says which bundle it
+came from, because a bundle's dates would hint at when the picture was taken.
+"""
+from __future__ import annotations
+
+import json
+import random
+from dataclasses import dataclass
+
+from pydantic import BaseModel, Field
+from sqlalchemy import case, func, select
+from sqlalchemy.orm import Session
+
+from .db import utcnow
+from .models import Sighting, TuningBundle, TuningCount, TuningReview, TuningState, new_id
+
+# What may change, in the order it is tried: (values in order, the camera's own default). Settings and limits
+# must match dalpr-device device/tuning.py, which refuses anything else.
+# The order: what can't be tried off the road first, and last the two that did worse on labeled photos.
+SPACE: dict[str, tuple[list, object]] = {
+    "shutter_us": ([250, 500, 1000, 2000], 1000),
+    # Dioptres (1 / meters). 0.11 is the operator's choice of 5 to 50 m in focus, blur under a pixel at both
+    # ends; the steps either side stay near one pixel, and make up for a lens that focuses a little off.
+    "lens_position": ([0.08, 0.11, 0.14], 0.11),
+    "target_luma": ([80, 110, 140], 110),
+    "min_confidence": ([0.2, 0.3, 0.4, 0.5, 0.6], 0.5),
+    "vote_frames": ([1, 3, 6, 10], 3),
+    "vote_wait_s": ([0.5, 1.0, 2.0, 4.0], 1.0),
+    "ocr_red_channel": ([False, True], True),
+    "ocr_large_model": ([False, True], False),
+    "ocr_pad": ([0.0, 0.05], 0.0),
+}
+TRIALS = 3
+ROTATE_S = 180
+
+# When a trial can be judged. Reviews are the scarce part: they are staff's time.
+MIN_FOUND, MIN_REVIEWED = 150, 30      # both bundles need this much first
+MAX_FOUND, MAX_REVIEWED = 800, 150     # still no clear difference by here: drop the trial
+WIN, LOSE = 0.95, 0.10                 # chance that the trial is better
+# Shutter, brightness and focus also change how many plates the first scan finds. A bundle must not win by
+# finding only the easy ones, so it has to find at least this share of what the best finds per hour.
+MIN_FIND_RATE = 0.75
+
+RUNNING = "running"
+# Settings that ended in one of these were judged, and aren't tried again.
+JUDGED = ("won", "beaten", "worse", "no_difference", "fewer_found", "unsupported")
+
+
+class CountIn(BaseModel):
+    bundle: str = Field(max_length=32)
+    found: int = Field(ge=0, le=100_000_000)
+    read: int = Field(ge=0, le=100_000_000)
+    seconds: int = Field(ge=0, le=1_000_000_000)
+
+
+class DeviceTuningIn(BaseModel):
+    # The camera's counters only grow; a new run_id means it started again from zero (a reinstall).
+    run_id: str = Field(min_length=8, max_length=32)
+    counts: list[CountIn] = Field(default=[], max_length=200)
+    unsupported: list[str] = Field(default=[], max_length=50, description="Bundles this camera's software can't run")
+
+
+class TuningStateIn(BaseModel):
+    enabled: bool
+
+
+@dataclass(frozen=True)
+class Tally:
+    found: int = 0
+    read: int = 0
+    seconds: int = 0
+    reviewed: int = 0
+    right: int = 0
+
+    @property
+    def score(self) -> float | None:
+        if not self.found or not self.reviewed:
+            return None
+        return self.read / self.found * self.right / self.reviewed
+
+    @property
+    def per_hour(self) -> float | None:
+        return self.found / (self.seconds / 3600) if self.seconds >= 600 else None
+
+
+def _key(settings: dict) -> str:
+    return json.dumps(settings, sort_keys=True)
+
+
+def neighbours(settings: dict) -> list[tuple[dict, str]]:
+    """Every bundle one step from ``settings``: [(settings, what changed)]. Defaults are left out of a bundle."""
+    out = []
+    for name, (values, default) in SPACE.items():
+        now = settings.get(name, default)
+        at = values.index(now) if now in values else values.index(default)
+        for i in (at - 1, at + 1):
+            if 0 <= i < len(values):
+                new = {k: v for k, v in settings.items() if k != name}
+                if values[i] != default:
+                    new[name] = values[i]
+                out.append((new, f"{name}: {json.dumps(now)} to {json.dumps(values[i])}"))
+    return out
+
+
+# ---------------------------------------------------------------- counting
+
+def tallies(db: Session, bundles: list[TuningBundle]) -> dict[str, Tally]:
+    ids = [b.id for b in bundles]
+    if not ids:
+        return {}
+    counts = {r[0]: r[1:] for r in db.execute(
+        select(TuningCount.bundle_id, func.sum(TuningCount.found), func.sum(TuningCount.read),
+               func.sum(TuningCount.seconds)).where(TuningCount.bundle_id.in_(ids)).group_by(TuningCount.bundle_id))}
+    reviews = {r[0]: r[1:] for r in db.execute(
+        select(TuningReview.bundle_id, func.count(), func.sum(case((TuningReview.right, 1), else_=0)))
+        .where(TuningReview.bundle_id.in_(ids)).group_by(TuningReview.bundle_id))}
+    out = {}
+    for b in bundles:
+        found, read, seconds = (int(x or 0) for x in counts.get(b.id, (0, 0, 0)))
+        reviewed, right = (int(x or 0) for x in reviews.get(b.id, (0, 0)))
+        out[b.id] = Tally(found, read, seconds, reviewed + b.past_reviewed, right + b.past_right)
+    return out
+
+
+def record_counts(db: Session, device_id: str, body: DeviceTuningIn) -> None:
+    known = {b.id: b for b in db.scalars(select(TuningBundle).where(
+        TuningBundle.id.in_([c.bundle for c in body.counts] + body.unsupported)))}
+    for c in body.counts:
+        if c.bundle not in known:
+            continue
+        row = db.get(TuningCount, (c.bundle, device_id, body.run_id))
+        if row is None:
+            row = TuningCount(bundle_id=c.bundle, device_id=device_id, run_id=body.run_id, found=0, read=0, seconds=0)
+            db.add(row)
+        # Resends and retries are harmless: the larger value is kept.
+        row.found = max(row.found, c.found)
+        row.read = max(row.read, min(c.read, c.found))
+        row.seconds = max(row.seconds, c.seconds)
+    for bundle_id in body.unsupported:
+        b = known.get(bundle_id)
+        if b is not None and b.status == RUNNING and not b.is_best:
+            _end(b, "unsupported")
+    db.flush()
+
+
+def bundle_for(db: Session, bundle_id: str | None) -> str | None:
+    """The bundle a camera says a sighting was read with, if it exists."""
+    return bundle_id if bundle_id and db.get(TuningBundle, bundle_id) is not None else None
+
+
+def record_review(db: Session, sighting_id: str | None, plate: str | None) -> None:
+    """Staff typed ``plate`` for this sighting's photo, or None when they couldn't read it (which means
+    the read isn't confirmed). Typing it again replaces the earlier answer."""
+    s = db.get(Sighting, sighting_id) if sighting_id else None
+    if s is None or not s.bundle_id:
+        return
+    row = db.get(TuningReview, s.id)
+    if row is None:
+        row = TuningReview(sighting_id=s.id, bundle_id=s.bundle_id)
+        db.add(row)
+    row.right = plate == s.plate
+    db.flush()
+    advance(db)
+
+
+def fold_purged(db: Session) -> int:
+    """Add the reviews of purged sightings to their bundle's totals, and drop the link to the sighting."""
+    rows = db.scalars(select(TuningReview).where(TuningReview.sighting_id.not_in(select(Sighting.id)))).all()
+    for r in rows:
+        b = db.get(TuningBundle, r.bundle_id)
+        b.past_reviewed += 1
+        b.past_right += int(r.right)
+        db.delete(r)
+    db.flush()
+    return len(rows)
+
+
+# ---------------------------------------------------------------- judging
+
+def chance_better(a: Tally, b: Tally, draws: int = 4000) -> float:
+    """How likely it is that ``b``'s true score is higher than ``a``'s, given how little or much was counted."""
+    rng = random.Random(0)
+
+    def draw(t: Tally) -> float:
+        return (rng.betavariate(t.read + 1, t.found - t.read + 1)
+                * rng.betavariate(t.right + 1, t.reviewed - t.right + 1))
+    return sum(draw(b) > draw(a) for _ in range(draws)) / draws
+
+
+def judge(best: Tally, trial: Tally) -> str | None:
+    """"won", or why the trial is dropped, or None while it's too early to say."""
+    if min(best.found, trial.found) < MIN_FOUND or min(best.reviewed, trial.reviewed) < MIN_REVIEWED:
+        return None
+    if best.per_hour and trial.per_hour and trial.per_hour < MIN_FIND_RATE * best.per_hour:
+        return "fewer_found"
+    chance = chance_better(best, trial)
+    if chance >= WIN:
+        return "won"
+    if chance <= LOSE:
+        return "worse"
+    if min(best.found, trial.found) >= MAX_FOUND and min(best.reviewed, trial.reviewed) >= MAX_REVIEWED:
+        return "no_difference"
+    return None
+
+
+def _end(b: TuningBundle, status: str) -> None:
+    b.status, b.ended_at = status, utcnow()
+
+
+def _state(db: Session) -> TuningState:
+    db.flush()
+    row = db.scalars(select(TuningState).where(TuningState.id == 1).with_for_update()).first()
+    if row is None:
+        row = TuningState(id=1, enabled=True, round=0)
+        db.add(row)
+        db.flush()
+    return row
+
+
+def running(db: Session) -> list[TuningBundle]:
+    """The bundles of the current round, the best first."""
+    return list(db.scalars(select(TuningBundle).where(TuningBundle.status == RUNNING)
+                           .order_by(TuningBundle.is_best.desc(), TuningBundle.position)))
+
+
+def _start_round(db: Session, state: TuningState, settings: dict, next_up: list[tuple[dict, str]]) -> None:
+    state.round += 1
+    rows = [(settings, "", True)] + [(s, change, False) for s, change in next_up]
+    for i, (s, change, is_best) in enumerate(rows):
+        db.add(TuningBundle(id=new_id()[:12], round=state.round, position=i, is_best=is_best, settings=s, change=change,
+                            status=RUNNING, past_reviewed=0, past_right=0))
+    db.flush()
+
+
+def _next_up(db: Session, settings: dict) -> list[tuple[dict, str]]:
+    judged = {_key(s) for s in db.scalars(select(TuningBundle.settings).where(TuningBundle.status.in_(JUDGED)))}
+    left = [n for n in neighbours(settings) if _key(n[0]) not in judged]
+    # One step per setting first, so a round doesn't spend all its trials on one setting.
+    first, rest, names = [], [], set()
+    for n in left:
+        name = n[1].split(":")[0]
+        (rest if name in names else first).append(n)
+        names.add(name)
+    return (first + rest)[:TRIALS]
+
+
+def advance(db: Session) -> None:
+    """Judge the running trials, and start the next round when this one is settled."""
+    state = _state(db)
+    now = running(db)
+    if not now:
+        _start_round(db, state, {}, _next_up(db, {}))
+        return
+    best, trials = now[0], now[1:]
+    if state.enabled and trials:
+        t = tallies(db, now)
+        verdicts = {b.id: judge(t[best.id], t[b.id]) for b in trials}
+        winners = [b for b in trials if verdicts[b.id] == "won"]
+        if winners:
+            winner = max(winners, key=lambda b: t[b.id].score)
+            for b in trials:
+                verdict = verdicts[b.id]
+                _end(b, "won" if b is winner else "stopped" if verdict in (None, "won") else verdict)
+            _end(best, "beaten")
+            db.flush()
+            _start_round(db, state, winner.settings, _next_up(db, winner.settings))
+            return
+        for b in trials:
+            if verdicts[b.id]:
+                _end(b, verdicts[b.id])
+        db.flush()
+    if state.enabled and not any(b.status == RUNNING for b in trials):
+        next_up = _next_up(db, best.settings)
+        if next_up:  # else: a local maximum, and the best simply keeps running
+            _end(best, "kept")
+            _start_round(db, state, best.settings, next_up)
+
+
+# ---------------------------------------------------------------- views
+
+def plan(db: Session) -> dict:
+    """What a camera should run: the bundles to rotate through, or only the best while tuning is paused."""
+    advance(db)
+    now = running(db)
+    if not _state(db).enabled:
+        now = now[:1]
+    return {"rotate_s": ROTATE_S, "bundles": [{"id": b.id, "settings": b.settings} for b in now]}
+
+
+def _view(b: TuningBundle, t: Tally) -> dict:
+    return {"id": b.id, "round": b.round, "is_best": b.is_best, "status": b.status, "change": b.change,
+            "settings": b.settings, "found": t.found, "read": t.read, "reviewed": t.reviewed, "right": t.right,
+            "score": round(t.score, 4) if t.score is not None else None,
+            "found_per_hour": round(t.per_hour, 1) if t.per_hour is not None else None,
+            "started_at": b.created_at, "ended_at": b.ended_at}
+
+
+def summary(db: Session) -> dict:
+    """For the operator console: the current round, what is still needed, and past rounds."""
+    advance(db)
+    state, now = _state(db), running(db)
+    past = list(db.scalars(select(TuningBundle).where(TuningBundle.status != RUNNING)
+                           .order_by(TuningBundle.round.desc(), TuningBundle.position).limit(60)))
+    t = tallies(db, now + past)
+    bundles = []
+    for b in now:
+        v = _view(b, t[b.id])
+        v["needs_found"] = max(0, MIN_FOUND - t[b.id].found)
+        v["needs_reviews"] = max(0, MIN_REVIEWED - t[b.id].reviewed)
+        if not b.is_best and not (v["needs_found"] or v["needs_reviews"] or now[0].id == b.id):
+            v["chance_better"] = round(chance_better(t[now[0].id], t[b.id]), 2)
+        bundles.append(v)
+    return {"enabled": state.enabled, "round": state.round, "at_maximum": len(now) == 1 and state.enabled,
+            "defaults": {k: d for k, (_, d) in SPACE.items()}, "bundles": bundles,
+            "past": [_view(b, t[b.id]) for b in past]}
+
+
+def set_enabled(db: Session, enabled: bool) -> None:
+    _state(db).enabled = enabled
+    db.flush()

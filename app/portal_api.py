@@ -15,7 +15,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from . import accounts, audit, metrics, pricing, services, taskings
+from . import accounts, audit, metrics, pricing, services, taskings, tuning
 from .auth import current_user, get_db, hash_key, new_api_key, require_role
 from .config import settings
 from .db import utcnow
@@ -700,6 +700,18 @@ def device_metrics(body: metrics.MetricsIn, request: Request, user=Depends(contr
         # plates too. 409 makes them set metrics aside and retry later while sightings keep flowing.
         raise HTTPException(409, "camera not paired: run `dalpr pair` to record this camera's miles and hours")
     return {"ok": True, "days": metrics.record(db, device.id, body.days)}
+
+
+@router.post("/v1/device/tuning")
+def device_tuning(body: tuning.DeviceTuningIn, request: Request, user=Depends(contributor), db: Session = Depends(get_db)):
+    """A paired camera sends its counts per settings bundle and gets the bundles to run (app/tuning.py)."""
+    device = getattr(user, "device", None)
+    if device is None and not request.headers.get("x-api-key"):
+        raise HTTPException(403, "camera key required")
+    if device is None:  # as for metrics: not 401/403, which would stop this camera's plate uploads
+        raise HTTPException(409, "camera not paired: run `dalpr pair` to take part in tuning")
+    tuning.record_counts(db, device.id, body)
+    return tuning.plan(db)
 
 
 # ---------------------------------------------------------------- operator console extras
