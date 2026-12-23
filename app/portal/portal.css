@@ -1,36 +1,40 @@
+/* Same look as the public site (site/site.css): flat yellow, black and white, Hanken Grotesk. */
+@font-face { font-family: "Hanken Grotesk"; src: url("/brand/hanken-grotesk.woff2") format("woff2");
+  font-weight: 100 900; font-display: swap; }
 :root {
-  --bg: #f4f5f7; --card: #fff; --ink: #1c2230; --muted: #5d6677; --line: #dfe3ea;
-  --accent: #1f4e8c; --accent-ink: #fff; --warn-bg: #fff6e0; --warn: #7a5200; --err: #a11d2b; --ok: #1d6b3a;
-  font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --bg: #f1f1ec; --card: #fff; --ink: #111; --muted: #55554f; --line: #d6d6cf; --yellow: #ffe600;
+  --accent: #111; --accent-ink: #fff; --warn-bg: #fff6e0; --warn: #7a5200; --err: #a11d2b; --ok: #1d6b3a;
+  font: 16px/1.45 "Hanken Grotesk", Arial, sans-serif;
   color: var(--ink); background: var(--bg);
 }
 * { box-sizing: border-box; }
 body { margin: 0; min-height: 100vh; display: flex; flex-direction: column; }
 main { flex: 1; width: 100%; max-width: 1100px; margin: 0 auto; padding: 16px; }
 .top { display: flex; justify-content: space-between; align-items: center; padding: 10px 16px;
-  background: var(--accent); color: var(--accent-ink); }
-.brand { font-weight: 600; letter-spacing: .02em; }
+  background: var(--yellow); color: var(--ink); }
+.brand { font-weight: 800; font-size: 20px; letter-spacing: -.01em; }
+.brand.wordmark { font-size: 30px; line-height: 1.2; letter-spacing: -.035em; }
 .who { display: flex; gap: 10px; align-items: center; }
-.tag { font-size: 12px; padding: 1px 7px; border-radius: 10px; background: rgba(255,255,255,.2); }
+.tag { font-size: 12px; padding: 1px 7px; border-radius: 10px; border: 1px solid currentColor; }
 .foot { text-align: center; font-size: 12px; color: var(--muted); padding: 14px; }
 .foot a { color: inherit; }
-h1, h2 { margin: 0 0 8px; font-weight: 600; }
-h1 { font-size: 22px; } h2 { font-size: 17px; }
+h1, h2 { margin: 0 0 8px; font-weight: 800; letter-spacing: -.01em; }
+h1 { font-size: 26px; } h2 { font-size: 19px; }
 .card { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 16px; margin-bottom: 16px; }
 .narrow { max-width: 440px; margin: 40px auto; }
 .muted { color: var(--muted); margin: 0 0 12px; }
 .error { color: var(--err); min-height: 1em; }
 .warn { background: var(--warn-bg); color: var(--warn); padding: 8px 10px; border-radius: 6px; }
-.notice { padding: 8px 12px; border-radius: 6px; background: #e8f1fb; border: 1px solid #c9dbf2; }
+.notice { padding: 8px 12px; border-radius: 6px; background: #fffbd1; border: 1px solid #d9c400; }
 .notice.bad { background: #fbeaec; border-color: #efc4c9; color: var(--err); }
 .tabs { display: flex; gap: 4px; margin-bottom: 12px; flex-wrap: wrap; }
 .tabs button { background: transparent; color: var(--ink); border: 1px solid transparent; }
-.tabs button.active { background: var(--card); border-color: var(--line); font-weight: 600; }
+.tabs button.active { background: var(--ink); border-color: var(--ink); color: #fff; font-weight: 700; }
 label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); }
 label.inline { flex-direction: row; align-items: center; gap: 6px; }
-input, select { font: inherit; color: var(--ink); padding: 7px 9px; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
+input, select { font: inherit; color: var(--ink); padding: 7px 9px; border: 1px solid #85857d; border-radius: 6px; background: #fff; }
 input:focus, select:focus, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-button { font: inherit; padding: 7px 14px; border-radius: 6px; border: 1px solid var(--accent);
+button { font: inherit; font-weight: 600; padding: 7px 14px; border-radius: 6px; border: 1px solid var(--accent);
   background: var(--accent); color: var(--accent-ink); cursor: pointer; }
 button.secondary { background: #fff; color: var(--accent); }
 button.danger { background: #fff; color: var(--err); border-color: var(--err); }
@@ -45,7 +49,7 @@ table.list { width: 100%; border-collapse: collapse; font-size: 14px; }
 .list th { text-align: left; font-weight: 600; color: var(--muted); border-bottom: 1px solid var(--line); padding: 6px; }
 .list td { border-bottom: 1px solid var(--line); padding: 6px; vertical-align: top; }
 .list tr.clickable { cursor: pointer; }
-.list tr.clickable:hover { background: #f7f9fc; }
+.list tr.clickable:hover { background: #fffde0; }
 .plate { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-weight: 600; letter-spacing: .05em; }
 .status-active, .status-completed { color: var(--ok); }
 .status-cancelled, .status-expired, .status-refunded { color: var(--muted); }
@@ -77,7 +81,9 @@ code.key { font-size: 13px; letter-spacing: .04em; user-select: all; }
 .stat.attention { border-color: #e3c46a; background: var(--warn-bg); }
 .pair-code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; text-transform: uppercase; letter-spacing: .15em; font-size: 18px; }
 .health-ok { color: var(--ok); } .health-warn { color: var(--warn); } .health-bad { color: var(--err); }
-.top.driver { background: #1d5e45; } .top.admin { background: #3a2f5b; }
+/* Each portal keeps its own bar, so people with several can tell them apart. */
+.top.driver { background: #fff; border-bottom: 6px solid var(--yellow); }
+.top.admin { background: var(--ink); color: var(--yellow); }
 a.button { display: inline-block; padding: 7px 14px; border-radius: 6px; background: var(--accent); color: var(--accent-ink); text-decoration: none; }
 .list td.small { word-break: break-word; overflow-wrap: anywhere; max-width: 340px; }
 .list td:first-child + td { white-space: nowrap; }
@@ -86,7 +92,7 @@ a.button { display: inline-block; padding: 7px 14px; border-radius: 6px; backgro
 .portal-list { list-style: none; padding: 0; margin: 0 0 12px; display: flex; flex-direction: column; gap: 8px; }
 a.portal-choice { display: flex; flex-direction: column; gap: 2px; padding: 12px 14px; border: 1px solid var(--line);
   border-radius: 8px; color: var(--ink); text-decoration: none; }
-a.portal-choice:hover, a.portal-choice:focus-visible { border-color: var(--accent); background: #f7f9fc; }
+a.portal-choice:hover, a.portal-choice:focus-visible { border-color: var(--accent); background: #fffde0; }
 a.portal-choice .muted { margin: 0; }
 .switch { font-size: 13px; }
 .switch a { color: inherit; }

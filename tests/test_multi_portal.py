@@ -27,6 +27,10 @@ def test_home_and_signin_pages_are_served_with_strict_headers(client):
     assert r.status_code == 200 and "Distributed ALPR" in r.text and "/signin/" in r.text
     assert "frame-ancestors 'none'" in r.headers["content-security-policy"]
     assert client.get("/site.css").headers["content-type"].startswith("text/css")
+    assert "font-src 'self'" in r.headers["content-security-policy"]
+    assert client.get("/brand/hanken-grotesk.woff2").headers["content-type"] == "font/woff2"
+    assert client.get("/brand/favicon.svg").headers["content-type"].startswith("image/svg+xml")
+    assert client.get("/brand/HANKEN_GROTESK_LICENSE.txt").status_code == 404
     s = client.get("/signin/")
     assert s.status_code == 200 and "/portal/common.js" in s.text and "signin.js" in s.text
     assert "script-src 'self'" in s.headers["content-security-policy"]

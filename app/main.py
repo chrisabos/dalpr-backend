@@ -62,7 +62,7 @@ _PORTAL_DIR = Path(__file__).parent / "portal"
 # no third-party assets, and no framing (clickjacking).
 _PORTAL_HEADERS = {
     "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; "
-                               "connect-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'",
+                               "font-src 'self'; connect-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'",
     "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff",
     "Cache-Control": "no-cache",
 }
@@ -90,6 +90,19 @@ def home():
 @app.get("/site.css", include_in_schema=False)
 def site_css():
     return FileResponse(_SITE_DIR / "site.css", media_type="text/css")
+
+
+# The brand typeface (self-hosted, so no visitor's address goes to a font service) and the tab icon.
+# Named one by one, so nothing else in the folder is served.
+_BRAND_FILES = {"hanken-grotesk.woff2": "font/woff2", "favicon.svg": "image/svg+xml"}
+
+
+@app.get("/brand/{name}", include_in_schema=False)
+def brand_file(name: str):
+    if name not in _BRAND_FILES:
+        raise HTTPException(404)
+    return FileResponse(_SITE_DIR / "brand" / name, media_type=_BRAND_FILES[name], headers={
+        "Cache-Control": "public, max-age=604800", "X-Content-Type-Options": "nosniff"})
 
 
 @app.get("/signin", include_in_schema=False)
