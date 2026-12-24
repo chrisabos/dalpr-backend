@@ -204,13 +204,15 @@ def test_results_from_before_the_split_are_set_aside_as_night(client):
     """The bundles and the state row (id 1) of a server that ran one test for everything, then both tests start fresh."""
     from sqlalchemy import create_engine, inspect, text
     from sqlalchemy.orm import Session as S
-    from app.db import Base, add_missing_columns
+    from app.db import ADDED_COLUMNS, Base, add_missing_columns
     eng = create_engine("sqlite://")
     Base.metadata.create_all(eng)
     row = ("INSERT INTO tuning_bundles (id, round, position, is_best, settings, change, status, past_reviewed, past_right,"
            " created_at) VALUES ('{}', 1, {}, {}, '{}', '{}', 'running', 98, 3, '2026-12-24 01:00:00')")
     with eng.begin() as c:
-        c.execute(text("ALTER TABLE tuning_bundles DROP COLUMN light"))
+        for table, column, _ in ADDED_COLUMNS:
+            if table.startswith("tuning"):
+                c.execute(text(f"ALTER TABLE {table} DROP COLUMN {column}"))
         c.execute(text("INSERT INTO tuning_state (id, enabled, round) VALUES (1, 0, 1)"))
         c.exec_driver_sql(row.format("best", 0, 1, "{}", ""))
         c.exec_driver_sql(row.format("fast", 1, 0, '{"shutter_us": 500}', "shutter_us: 1000 to 500"))
@@ -224,3 +226,35 @@ def test_results_from_before_the_split_are_set_aside_as_night(client):
     assert day["enabled"] and not day["past"]
     for t in (day, night):
         assert len(t["bundles"]) == 4 and all(b["reviewed"] == 0 for b in t["bundles"])
+
+
+def test_steps_show_where_plates_are_lost(client, Session):
+    _, dev = paired(client)
+    plan = sync(client, dev)["bundles"]
+    for i, (plate, look) in enumerate((("AAA111", "clear"), ("BBB222", "dark"), ("CCC333", "dark"), ("DDD444", None), ("EEE555", "?"))):
+        r = client.post("/v1/sightings", headers=dev, json={"sightings": [
+            {"plate": plate, "observed_at": now_iso(5), "lat": 30.27, "lon": -97.74, "bundle": plan[i % 2]["id"], "look": look}]}).json()[0]
+        assert put_photo(client, dev, r["sighting_id"], jpeg(plate.encode())).status_code == 200
+    ids = {i["guess"]: i["id"] for i in queue(client)}
+    label(client, ids["AAA111"], "AAA111")
+    label(client, ids["BBB222"], "BBB22Z")
+    client.delete(f"/v1/admin/training/images/{ids['CCC333']}", headers=ADMIN)
+
+    def report(b, **steps):
+        r = client.post("/v1/device/tuning", headers=dev, json={"run_id": RUN, "by_light": True, "counts": [
+            {"bundle": b["id"], "found": 12, "read": 4, "seconds": 600, "steps": steps}]})
+        assert r.status_code == 200, r.text
+    report(plan[0], **{"clear.read": 2, "dark.unread": 5, "kept": 2, "made.up": 9})
+    report(plan[0], **{"clear.read": 1})                                    # an old resend
+    report(plan[1], **{"dark.read": 2, "dark.unsure": 3, "kept": 1})
+    want = {"found": 12, "text": 7, "read": 4, "kept": 3, "received": 3, "reviewed": 3, "right": 1, "unreadable": 1}
+
+    def check():
+        s = summary(client)["steps"]
+        assert {k: s[k] for k in want} == want
+        dark = next(x for x in s["looks"] if x["look"] == "dark")
+        assert dark == {"look": "dark", "found": 10, "text": 5, "read": 2, "reviewed": 2, "right": 0, "unreadable": 1}
+    check()
+    expire(client, Session)
+    check()                                                                 # totals outlive the sightings
+    assert summary(client, "night")["steps"]["found"] == 0

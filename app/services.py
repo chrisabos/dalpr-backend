@@ -123,9 +123,12 @@ def ingest_sighting(db: Session, contributor: User, data: dict) -> tuple[str, Si
                  image_ref=None, status=status, flag_reason=flag_reason,
                  client_report_id=data.get("client_report_id"),
                  gps_locked=data.get("gps_locked", True) is not False, gps_fix_age_s=data.get("gps_fix_age_s"),
-                 bundle_id=tuning.bundle_for(db, data.get("bundle")))
+                 bundle_id=tuning.bundle_for(db, data.get("bundle")),
+                 look=data.get("look") if data.get("look") in tuning.LOOKS else None)
     db.add(s)
     db.flush()
+    if s.look:  # from a camera that counts the steps before this one too
+        tuning.received(db, s.bundle_id)
     return status.value, s, flag_reason
 
 

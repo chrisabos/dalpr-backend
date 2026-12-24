@@ -56,6 +56,12 @@ ADDED_COLUMNS = [
     ("training_frames", "finds", "JSON"),
     # Bundles from before day and night were tested apart were only driven after dark.
     ("tuning_bundles", "light", "VARCHAR(8) NOT NULL DEFAULT 'night'"),
+    ("sightings", "look", "VARCHAR(8)"),
+    ("tuning_bundles", "past_looks", "JSON"),
+    ("tuning_bundles", "received", "INTEGER NOT NULL DEFAULT 0"),
+    ("tuning_counts", "steps", "JSON"),
+    ("tuning_reviews", "unreadable", "BOOLEAN NOT NULL DEFAULT FALSE"),
+    ("tuning_reviews", "look", "VARCHAR(8)"),
 ]
 
 
@@ -68,7 +74,7 @@ def add_missing_columns(bind) -> None:
         for table, column, ddl in ADDED_COLUMNS:
             if table in tables and column not in {c["name"] for c in insp.get_columns(table)}:
                 if bind.dialect.name == "sqlite":
-                    ddl = ddl.replace("TRUE", "1")
+                    ddl = ddl.replace("TRUE", "1").replace("FALSE", "0")
                 conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}"))
 
 
