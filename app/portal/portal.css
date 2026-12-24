@@ -181,3 +181,6 @@ a.portal-choice .muted { margin: 0; }
 .goal-months span, .goal-months b { display: block; min-height: 1.45em; } .goal-months b { font-size: 20px; }
 .goal-months .reached { background: var(--yellow); color: #111; border-color: var(--yellow); }
 @media (max-width: 700px) { .goal-pair { grid-template-columns: minmax(0, 1fr); gap: 0; } }
+.scene { position: relative; display: block; max-width: 1000px; margin-top: 8px; }
+.scene img { display: block; width: 100%; border-radius: 6px; }
+.scene-mark { position: absolute; border: 3px solid var(--yellow); outline: 1px solid #111; border-radius: 3px; pointer-events: none; }
