@@ -9,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
-from . import audit, frames, geo, jurisdiction, payments, photos, pricing, similar, training, tuning
+from . import audit, frames, geo, jurisdiction, payments, photos, pricing, scenes, similar, training, tuning
 from .config import settings
 from .db import utcnow
 from .models import (
@@ -290,12 +290,17 @@ def within_retention(s: Sighting, now: datetime | None = None) -> bool:
     return s.observed_at >= (now or utcnow()) - timedelta(days=days)
 
 
-def upload_photo(db: Session, contributor: User, sighting_id: str, data: bytes, plate_box=None) -> dict:
+def _own_kept_sighting(db: Session, contributor: User, sighting_id: str) -> Sighting:
     s = db.get(Sighting, sighting_id)
     if s is None or s.contributor_id != contributor.id:
         raise ServiceError(404, "not_found", "sighting not found")
     if s.status == SightingStatus.rejected or not within_retention(s):
         raise ServiceError(410, "gone", "sighting is no longer kept")
+    return s
+
+
+def upload_photo(db: Session, contributor: User, sighting_id: str, data: bytes, plate_box=None) -> dict:
+    s = _own_kept_sighting(db, contributor, sighting_id)
     try:
         result, faces_blurred = photos.attach(db, s, data, plate_box)
     except photos.PhotoError as e:
@@ -308,9 +313,23 @@ def upload_photo(db: Session, contributor: User, sighting_id: str, data: bytes, 
     return {"sighting_id": s.id, "result": result, "faces_blurred_by_server": faces_blurred}
 
 
-def _sellable_photo_sighting(db: Session, buyer: User, p: Purchase) -> Sighting | None:
+def upload_scene(db: Session, contributor: User, sighting_id: str, data: bytes, plate_box=None) -> dict:
+    """The full photo of a sighting (app/scenes.py). Same rules as ``upload_photo``."""
+    s = _own_kept_sighting(db, contributor, sighting_id)
+    try:
+        result, faces_blurred = scenes.attach(db, s, data, plate_box)
+    except photos.PhotoError as e:
+        raise ServiceError(e.status, e.code, e.message)
+    if faces_blurred:
+        audit.record(db, action="sighting.scene_faces_blurred", actor=contributor, target=s.plate,
+                     detail={"sighting_id": s.id, "faces": faces_blurred})
+    return {"sighting_id": s.id, "result": result, "faces_blurred_by_server": faces_blurred}
+
+
+def _delivered_sighting(db: Session, p: Purchase) -> Sighting | None:
+    """The purchase's sighting while its photos may be shown."""
     s = db.get(Sighting, p.items[0].sighting_id)
-    if s is None or not s.image_ref or p.status != PurchaseStatus.completed or not within_retention(s):
+    if s is None or p.status != PurchaseStatus.completed or not within_retention(s):
         return None
     return s
 
@@ -321,11 +340,37 @@ def purchase_photo(db: Session, buyer: User, purchase_id: str) -> bytes:
     if p is None or p.buyer_id != buyer.id:
         raise ServiceError(404, "not_found", "purchase not found")
     require_verified_buyer(buyer, p.purpose)  # suspended buyers or withdrawn purposes lose access
-    s = _sellable_photo_sighting(db, buyer, p)
-    data = photos.read(s.image_ref) if s else None
+    s = _delivered_sighting(db, p)
+    data = photos.read(s.image_ref) if s and s.image_ref else None
     if data is None:
         raise ServiceError(404, "no_photo", "no photo is kept for this purchase")
     audit.record(db, action="purchase.photo_viewed", actor=buyer, target=p.plate,
+                 detail={"purchase_id": p.id, "sighting_id": s.id, "purpose": p.purpose})
+    return data
+
+
+def is_agency(user: User) -> bool:
+    from .taskings import require_agency
+    try:
+        require_agency(user)
+    except ServiceError:
+        return False
+    return True
+
+
+def purchase_scene(db: Session, buyer: User, purchase_id: str) -> bytes:
+    """The full photo of the looked-up sighting. Police agencies only."""
+    from .taskings import require_agency
+    p = db.get(Purchase, purchase_id)
+    if p is None or p.buyer_id != buyer.id:
+        raise ServiceError(404, "not_found", "purchase not found")
+    require_verified_buyer(buyer, p.purpose)
+    require_agency(buyer)
+    s = _delivered_sighting(db, p)
+    data = scenes.read(s.id) if s else None
+    if data is None:
+        raise ServiceError(404, "no_photo", "no full photo is kept for this lookup")
+    audit.record(db, action="purchase.scene_viewed", actor=buyer, target=p.plate,
                  detail={"purchase_id": p.id, "sighting_id": s.id, "purpose": p.purpose})
     return data
 
@@ -345,7 +390,7 @@ def purchase_report(db: Session, buyer: User, purchase_id: str) -> dict:
         raise ServiceError(404, "not_found", "purchase not found")
     item = p.items[0]
     s = db.get(Sighting, item.sighting_id)
-    has_photo = _sellable_photo_sighting(db, buyer, p) is not None
+    shown = _delivered_sighting(db, p)
     audit.record(db, action="purchase.viewed", actor=buyer, target=p.plate, detail={"purchase_id": p.id})
     return {"purchase_id": p.id, "plate": p.plate, "purpose": p.purpose, "case_reference": p.case_reference,
             "price_cents": p.price_cents, "status": p.status.value, "created_at": p.created_at,
@@ -354,7 +399,8 @@ def purchase_report(db: Session, buyer: User, purchase_id: str) -> dict:
                                                 "jurisdiction": s.jurisdiction, "confidence": s.confidence,
                                                 "gps_locked": s.gps_locked, "gps_fix_age_s": s.gps_fix_age_s},
             # Only the plate's newest photo is kept, so a newer sighting can replace this one.
-            "photo_url": f"/v1/purchases/{p.id}/photo" if has_photo else None}
+            "photo_url": f"/v1/purchases/{p.id}/photo" if shown and shown.image_ref else None,
+            **scenes.link(db, shown if is_agency(buyer) else None, f"/v1/purchases/{p.id}/scene")}
 
 
 def refund_purchase(db: Session, admin: User, purchase_id: str, reason: str) -> Purchase:
@@ -440,12 +486,14 @@ def purge_expired(db: Session, actor: User | None = None, now: datetime | None =
         photos.delete_file(ref)
     db.flush()
     orphans = photos.sweep_orphans(db)
+    scenes_deleted = scenes.purge(db)
     training.unlink_purged(db)
     tuning.fold_purged(db)
     training.sweep_orphans(db)
     frames.tidy(db)
     audit.record(db, action="retention.purge", actor=actor,
-                 detail={"deleted_by_jurisdiction": counts, "photos_deleted": len(photo_files) + orphans})
+                 detail={"deleted_by_jurisdiction": counts, "photos_deleted": len(photo_files) + orphans,
+                         "scenes_deleted": scenes_deleted})
     db.flush()
     return counts
 

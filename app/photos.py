@@ -212,6 +212,8 @@ def sweep_orphans(db: Session) -> int:
     keep = {r for (r,) in db.execute(select(Sighting.image_ref).where(Sighting.image_ref.is_not(None)))}
     n = 0
     for p in d.iterdir():
+        if ".scene." in p.name:
+            continue  # a full photo: scenes.purge looks after those
         if p.suffix == ".tmp" and time.time() - p.stat().st_mtime < 3600:
             continue  # an upload in progress
         if p.name not in keep:

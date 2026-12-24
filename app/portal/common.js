@@ -46,6 +46,23 @@ window.Portal = (() => {
 
   // ------------------------------------------------------------------ helpers
 
+  // The full camera picture, with an outline around the plate it was read from. Click it for full size.
+  // box: [x1, y1, x2, y2] as fractions of the picture, or null.
+  function scenePhoto(url, plate, box) {
+    const frame = el("a", { class: "scene", href: url, target: "_blank", title: "Open full size" },
+      el("img", { src: url, alt: `Full photo from the camera that read ${plate}` }));
+    if (box) {
+      const mark = el("span", { class: "scene-mark" });
+      const pad = (box[2] - box[0]) * 0.15;
+      mark.style.left = `${(box[0] - pad) * 100}%`;
+      mark.style.width = `${(box[2] - box[0] + 2 * pad) * 100}%`;
+      mark.style.top = `${(box[1] - pad) * 100}%`;
+      mark.style.height = `${(box[3] - box[1] + 2 * pad) * 100}%`;
+      frame.append(mark);
+    }
+    return frame;
+  }
+
   function el(tag, attrs = {}, ...children) {
     const e = document.createElement(tag);
     for (const [k, v] of Object.entries(attrs)) {
@@ -391,7 +408,7 @@ window.Portal = (() => {
     });
   }
 
-  return { api, ApiError, el, label, money, when, ago, notify, fail, facts, table, fillSelect, action, secretBox,
+  return { api, ApiError, el, scenePhoto, label, money, when, ago, notify, fail, facts, table, fillSelect, action, secretBox,
            download, tabs, form, input, link, boot, route, accountPanel, authCard, showLogin, signOut,
            get session() { return session; } };
 })();

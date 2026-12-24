@@ -75,6 +75,12 @@ class Settings:
     photo_max_pixels: int = field(default_factory=lambda: _env_int("PHOTO_MAX_PIXELS", 1280 * 1280))
     photo_jpeg_quality: int = field(default_factory=lambda: _env_int("PHOTO_JPEG_QUALITY", 80))
 
+    # --- Full photos for police (app/scenes.py) ---
+    scene_max_bytes: int = field(default_factory=lambda: _env_int("SCENE_MAX_BYTES", 1_000_000))
+    scene_max_pixels: int = field(default_factory=lambda: _env_int("SCENE_MAX_PIXELS", 2560 * 1440))
+    # Refuse new ones (cameras retry later) when the disk has less than this free.
+    scene_min_free_mb: int = field(default_factory=lambda: _env_int("SCENE_MIN_FREE_MB", 3000))
+
     # --- Training images (app/training.py): plate photos kept past retention to train the plate reader ---
     keep_training_images: bool = field(default_factory=lambda: os.environ.get("KEEP_TRAINING_IMAGES", "1") == "1")
     training_dir: str = field(default_factory=lambda: os.environ.get("TRAINING_DIR", "./training"))

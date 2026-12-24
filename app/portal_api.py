@@ -15,7 +15,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from . import accounts, audit, goals, metrics, pricing, services, taskings, tuning
+from . import accounts, audit, goals, metrics, pricing, scenes, services, taskings, tuning
 from .auth import current_user, get_db, hash_key, new_api_key, require_role
 from .config import settings
 from .db import utcnow
@@ -879,7 +879,8 @@ def admin_recent_sightings(limit: int = 10, actor=Depends(admin), db: Session = 
             "confidence": s.confidence, "gps_locked": s.gps_locked, "gps_fix_age_s": s.gps_fix_age_s,
             "status": s.status.value, "reason": s.flag_reason,
             "contributor_id": s.contributor_id, "driver_email": email,
-            "photo_url": f"/v1/admin/sightings/{s.id}/photo" if s.image_ref else None} for s, email in rows]
+            "photo_url": f"/v1/admin/sightings/{s.id}/photo" if s.image_ref else None,
+            **scenes.link(db, s, f"/v1/admin/sightings/{s.id}/scene")} for s, email in rows]
     audit.record(db, action="sightings.recent_viewed", actor=actor, target=None,
                  detail={"count": len(out), "plates": [r["plate"] for r in out],
                          "sighting_ids": [r["id"] for r in out]})
