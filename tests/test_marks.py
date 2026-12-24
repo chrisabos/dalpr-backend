@@ -120,3 +120,12 @@ def test_split_keeps_drives_whole_and_both_sides_filled():
     for two in range(20):   # with two drives, there is always something to train on and something to check
         pair = [TrainingFrame(id="a" * 32, drive=f"x{two}"), TrainingFrame(id="b" * 32, drive=f"y{two}")]
         assert set(marks.splits(pair).values()) == {"train", "val"}
+
+
+def test_the_tuning_tab_shows_what_the_first_scan_missed(client, training_dir):
+    _, dev = paired(client)
+    send(client, dev, frame(640, 360), info={"finds": finds(NEAR), "light": "day"})
+    put(client, get(client)["item"]["id"], plate(NEAR), plate(FAR))
+    day, night = client.get("/v1/admin/tuning", headers=ADMIN).json()["lights"]
+    assert (day["light"], day["first_scan"]["found"], day["first_scan"]["readable"]) == ("day", 1, 2)
+    assert night["first_scan"]["readable"] == 0

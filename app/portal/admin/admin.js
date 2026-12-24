@@ -254,9 +254,13 @@
   const LOOKS = { clear: "Clear", small: "Too small", dark: "Too dark", washed: "Washed out", blurred: "Blurred" };
 
   // Where plates are lost, from the camera's first scan to a read that staff confirmed.
-  function stepsBlock(s) {
+  function stepsBlock(s, scan) {
     const head = el("h3", {}, "Where plates are lost");
-    if (!s.found) return [head, el("p", { class: "muted" }, "Nothing counted yet. This needs camera version 0.21.0 or later.")];
+    // Marked photos are of any date, not of this round, so they stay out of the table.
+    const missed = el("p", {}, scan.readable
+      ? `Before this: the first scan found ${scan.found.toLocaleString()} of ${scan.readable.toLocaleString()} readable plates (${percent(scan.found / scan.readable)}) in the photos you marked.`
+      : "Before this: plates the first scan missed aren't measured yet. Mark the plates in some whole photos to see how many it misses.");
+    if (!s.found) return [head, missed, el("p", { class: "muted" }, "Nothing counted yet. This needs camera version 0.21.0 or later.")];
     const share = (n, of) => (of ? percent(n / of) : "");
     const wrong = s.reviewed - s.right - s.unreadable;
     const rows = [
@@ -268,8 +272,8 @@
       ["Right, of those checked", `${s.right.toLocaleString()} of ${s.reviewed.toLocaleString()}`, share(s.right, s.reviewed),
         s.reviewed ? `${wrong.toLocaleString()} read wrong, ${s.unreadable.toLocaleString()} that you couldn't read either` : ""],
     ];
-    return [head,
-      el("p", { class: "muted small" }, "This round, all settings together. Plates the first scan missed aren't in here: the camera can't count what it didn't find."),
+    return [head, missed,
+      el("p", { class: "muted small" }, "This round, all settings together, starting from the plates the first scan found."),
       P.table(["Step", "Plates", "Of the step before", ""], rows.map(([name, n, pct, why]) =>
         el("tr", {}, el("td", {}, name), el("td", {}, n.toLocaleString()), el("td", {}, pct), el("td", { class: "small muted" }, why)))),
       el("h3", {}, "By how the plate looked"),
@@ -299,7 +303,7 @@
       el("div", { class: "row" }, el("h2", {}, LIGHTS[t.light]),
         el("button", { type: "button", class: "secondary", "aria-label": `${t.enabled ? "Pause" : "Resume"} the ${t.light} test`,
                        onclick: () => switchTuning(t.light, !t.enabled) }, t.enabled ? "Pause" : "Resume")),
-      el("p", { class: "muted" }, status), now, ...stepsBlock(t.steps),
+      el("p", { class: "muted" }, status), now, ...stepsBlock(t.steps, t.first_scan),
       el("h3", {}, "Best settings so far"), el("p", {}, best),
       el("h3", {}, "Tested before"), past);
   }
