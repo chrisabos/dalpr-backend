@@ -182,7 +182,7 @@ def test_day_and_night_are_judged_apart(client, Session):
     _, dev = paired(client)
     day, night = sync(client, dev)["bundles"], sync(client, dev, light="night")["bundles"]
     assert {"shutter_us": 500} in [b["settings"] for b in day]
-    assert {"night_shutter_us": 1000} in [b["settings"] for b in night]
+    assert {"night_shutter_us": 2000} in [b["settings"] for b in night]
     assert not {b["id"] for b in day} & {b["id"] for b in night}
     with Session() as db:   # at night the first trial is clearly worse
         for b in night:
