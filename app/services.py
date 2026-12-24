@@ -9,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
-from . import audit, geo, jurisdiction, payments, photos, pricing, similar, training, tuning
+from . import audit, frames, geo, jurisdiction, payments, photos, pricing, similar, training, tuning
 from .config import settings
 from .db import utcnow
 from .models import (
@@ -443,6 +443,7 @@ def purge_expired(db: Session, actor: User | None = None, now: datetime | None =
     training.unlink_purged(db)
     tuning.fold_purged(db)
     training.sweep_orphans(db)
+    frames.tidy(db)
     audit.record(db, action="retention.purge", actor=actor,
                  detail={"deleted_by_jurisdiction": counts, "photos_deleted": len(photo_files) + orphans})
     db.flush()

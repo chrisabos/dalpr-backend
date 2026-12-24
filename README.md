@@ -165,6 +165,8 @@ use Stripe PaymentIntents for buyers and Stripe Connect Express + Transfers for 
 | admin | `/v1/admin/sightings/flagged`, `…/review`, `…/{id}/photo` | fraud review queue, with the photo |
 | admin | `GET /v1/admin/training`, `/v1/admin/training/images?labeled=`, `…/images/{id}/image` | training images: counts, the labeling queue, one image (audited) |
 | admin | `POST /v1/admin/training/images/{id}/label`, `DELETE …/images/{id}` | type an image's correct plate, or delete the image |
+| contributor | `POST /v1/training/frames` | raw `image/jpeg` whole frame ≤ 4.8 MB for training only, from a paired camera (`X-Upload-Key`, `X-Captured-In`, `X-Frame-Info`) |
+| admin | `/v1/admin/training/frames`, `…/{id}/image`, `…/export`, `DELETE …/{id}` | whole training photos: list, view, download all, delete (audited) |
 | admin | `GET /v1/admin/training/export` | zip of labeled images with `train.csv` and `val.csv` (`image_path,plate_text,plate_region`) |
 | admin | `GET /v1/admin/tuning`, `POST /v1/admin/tuning {"light", "enabled"}` | camera tuning: for day and for night: this round, past rounds, pause or resume |
 | admin | `POST /v1/admin/purchases/{id}/refund` | reversing ledger entries |
@@ -352,6 +354,14 @@ Older cameras don't send them and count as locked. `db.ADDED_COLUMNS` adds the c
   `"training_images"` in the rules file). Settings: `KEEP_TRAINING_IMAGES=0` stops collecting,
   `TRAINING_MAX_IMAGES` (20,000) caps the store. Files live in the `training` Docker volume (`TRAINING_DIR`), which the
   nightly database backup doesn't include, so download the labeled set now and then.
+- **Training photos show the whole view, so nothing says where they came from.** A camera whose owner turns it on
+  sends one whole frame about once a minute while driving (`app/frames.py`). It is never a sighting, never matched to a
+  hotlist, and only staff can see it. The time, place, state, driver and camera aren't stored: only day or night, the
+  picture's gain, shutter and focus, where the camera's plate finder saw plates, and a random number shared by the photos of
+  one drive. Faces are blurred on the camera and again here. Only paired cameras can send them, and states where collection is off or retention is shorter are
+  refused. They are kept until staff delete them. Nobody has read the plates in them, so suppressing a plate doesn't
+  remove it from these photos. Settings: `KEEP_TRAINING_FRAMES=0` stops collecting, `TRAINING_FRAMES_MAX` (2,000,
+  1 to 4 MB each) caps the store, and nothing is kept while the disk has under `TRAINING_FRAMES_MIN_FREE_MB` (5,000) left. Files live in the `training` volume, under `frames/`.
 - **No faces in photos.** Devices blur faces before a photo is saved. The server checks again: every upload
   is decoded, run through the same YuNet face detector (`app/faces.py`), any face found is pixelated and
   blurred, and the photo is re-encoded without metadata before it is stored. The plate is kept sharp even if the

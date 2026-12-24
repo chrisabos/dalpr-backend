@@ -108,7 +108,40 @@
 
   async function startTraining() {
     Object.assign(training, { items: [], at: -1, done: $("training-filter").value === "done", busy: false });
-    await trainingStep(1);
+    await Promise.all([trainingStep(1), loadFrames(false)]);
+  }
+
+  // Whole photos from cameras (training only, never plate reads), a page at a time.
+  let framesAfter = "";
+  const frameUrls = [];
+
+  async function loadFrames(more) {
+    const size = 12;
+    try {
+      const r = await api("GET", `/v1/admin/training/frames?${q({ limit: size, after: more ? framesAfter : "" })}`);
+      if (!more) { while (frameUrls.length) URL.revokeObjectURL(frameUrls.pop()); $("frames-list").replaceChildren(); }
+      $("frames-progress").textContent = (r.total ? `${r.total.toLocaleString()} photo${r.total === 1 ? "" : "s"} kept.` : "No photos yet.")
+        + (!r.collecting ? " Collecting new ones is turned off."
+          : r.total >= r.max_frames ? ` The store is full (${r.max_frames.toLocaleString()} photos), so new ones aren't being kept.` : "");
+      $("frames-download").hidden = !r.total;
+      $("frames-more").hidden = r.items.length < size;
+      if (r.items.length) framesAfter = r.items[r.items.length - 1].id;
+      for (const item of r.items) {
+        const url = URL.createObjectURL(await api("GET", item.image_url));
+        frameUrls.push(url);
+        const found = item.finds && item.finds.boxes.length;
+        const about = [item.light, item.finds ? `camera found ${found} plate${found === 1 ? "" : "s"}` : ""].filter(Boolean).join(", ");
+        const card = el("figure", {},
+          el("a", { href: url, target: "_blank", rel: "noopener" }, el("img", { class: "photo", src: url, alt: "Whole photo from a camera" })),
+          el("figcaption", { class: "muted small" }, about),
+          P.action("Delete", async () => {
+            if (!window.confirm("Delete this photo? It can't be brought back.")) return;
+            await api("DELETE", `/v1/admin/training/frames/${item.id}`);
+            card.remove(); notify("Photo deleted.");
+          }, "danger"));
+        $("frames-list").append(card);
+      }
+    } catch (e) { fail(e); }
   }
 
   // Run one step at a time, so a double press of Enter can't label the next image with this plate.
@@ -476,6 +509,7 @@
     $("training-back").addEventListener("click", () => trainingStep(-1));
     $("training-delete").addEventListener("click", deleteTraining);
     $("tuning-review").addEventListener("click", () => showTab("training"));
+    $("frames-more").addEventListener("click", () => loadFrames(true));
     $("suppress-form").addEventListener("submit", suppress);
     $("purchase-search").addEventListener("submit", (ev) => { ev.preventDefault(); loadPurchases(ev.target.plate.value.trim()); });
     $("audit-form").addEventListener("submit", (ev) => { ev.preventDefault(); loadAudit({ target: ev.target.target.value.trim(), actor_id: ev.target.actor_id.value.trim() }); });
