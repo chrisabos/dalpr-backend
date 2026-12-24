@@ -34,6 +34,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import case, func, select, update
 from sqlalchemy.orm import Session
 
+from . import marks
 from .db import utcnow
 from .models import Sighting, TuningBundle, TuningCount, TuningReview, TuningState, new_id
 
@@ -412,6 +413,7 @@ def _summary(db: Session, light: str) -> dict:
         bundles.append(v)
     return {"light": light, "defaults": {k: d for k, (_, d) in SPACES[light].items()}, "enabled": state.enabled, "round": state.round,
             "at_maximum": len(now) == 1 and state.enabled, "bundles": bundles, "steps": steps(db, now),
+            "first_scan": marks.score(db, light),
             "past": [_view(b, t[b.id]) for b in past]}
 
 
