@@ -73,7 +73,12 @@
             const url = URL.createObjectURL(await api("GET", s.photo_url));
             objectUrls.push(url);
             btn.replaceWith(el("img", { class: "photo", src: url, alt: `Photo of ${s.plate}` }));
-          }, "secondary") : el("span", { class: "muted" }, "none"));
+          }, "secondary") : el("span", { class: "muted" }, "none"),
+          s.scene_url ? P.action("Full photo", async (btn) => {
+            const url = URL.createObjectURL(await api("GET", s.scene_url));
+            objectUrls.push(url);
+            btn.replaceWith(P.scenePhoto(url, s.plate, s.scene_plate_box));
+          }, "secondary") : null);
           const review = (accept) => P.action(accept ? "Accept" : "Reject", async () => {
             if (!accept && !window.confirm(`Reject this read of ${s.plate}? It won't be sold or paid.`)) return;
             await api("POST", `/v1/admin/sightings/${s.id}/review`, { accept });

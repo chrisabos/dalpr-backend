@@ -17,7 +17,8 @@
     return `No GPS lock when seen. Location is the camera's last known position${old}.`;
   }
 
-  function sightingBlock(s, photoPath) {
+  // photos: whatever has photo_url, scene_url and scene_plate_box (the sighting, or the lookup it came with).
+  function sightingBlock(s, plate, photos) {
     if (!s) return el("p", { class: "muted" }, "No sighting to show (none yet, or it has been purged).");
     const lat = Number(s.lat).toFixed(5), lon = Number(s.lon).toFixed(5);
     const map = `https://www.openstreetmap.org/?mlat=${lat}&mlon=${lon}#map=17/${lat}/${lon}`;
@@ -29,18 +30,29 @@
         ["State", s.jurisdiction || ""],
         ["Read confidence", s.confidence == null ? undefined : `${Math.round(s.confidence * 100)}%`],
       ]));
-    if (photoPath) {
-      const btn = el("button", { type: "button", class: "secondary" }, "Show photo");
+    const photoPath = photos && photos.photo_url, scenePath = photos && photos.scene_url;
+    async function load(path) {
+      const url = URL.createObjectURL(await api("GET", path));
+      objectUrls.push(url);
+      return url;
+    }
+    if (photoPath || scenePath) {
+      const btn = el("button", { type: "button", class: "secondary" }, photoPath && scenePath ? "Show photos" : "Show photo");
       btn.addEventListener("click", async () => {
         btn.disabled = true;
-        try {
-          const blob = await api("GET", photoPath);
-          const url = URL.createObjectURL(blob);
-          objectUrls.push(url);
-          btn.replaceWith(el("img", { class: "photo", src: url, alt: "Plate photo" }));
-        } catch (e) {
-          btn.replaceWith(el("p", { class: "muted" }, e.status === 404 ? "No photo is kept for this sighting yet." : e.message));
+        const shown = [];
+        const missing = (e) => el("p", { class: "muted" }, e.status === 404 ? "No photo is kept for this sighting yet." : e.message);
+        if (photoPath) {
+          try { shown.push(el("img", { class: "photo", src: await load(photoPath), alt: "Plate photo" })); }
+          catch (e) { shown.push(missing(e)); }
         }
+        if (scenePath) {
+          try {
+            shown.push(el("h3", {}, "Full photo"), P.scenePhoto(await load(scenePath), plate, photos.scene_plate_box),
+              el("p", { class: "muted small" }, `The yellow outline marks ${plate}. Faces and other cars' plates are blurred automatically, which can miss some.`));
+          } catch (e) { shown.push(missing(e)); }
+        }
+        btn.replaceWith(...shown);
       });
       box.append(el("p", { class: "muted" }, "Confirm the plate in the photo before acting. Viewing it is logged."), btn);
     }
@@ -129,7 +141,7 @@
                ["Status", label(t.status)], ["Added", when(t.created_at)], ["Expires", when(t.expires_at)],
                ["Alerts sent", String(t.match_count)]]),
         el("h2", {}, "Latest sighting"),
-        sightingBlock(t.latest_sighting, t.latest_sighting && t.latest_sighting.photo_url),
+        sightingBlock(t.latest_sighting, t.plate, t.latest_sighting),
         cancel);
       box.hidden = false;
       box.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -265,7 +277,7 @@
         facts([["Purpose", label(p.purpose)], ["Case", p.case_reference], ["Price", price(p.price_cents)],
                ["Status", label(p.status)], ["Looked up", when(p.created_at)]]),
         p.purged ? el("p", { class: "muted" }, "This sighting has passed its retention period and was deleted.")
-                 : sightingBlock(p.sighting, p.photo_url));
+                 : sightingBlock(p.sighting, p.plate, p));
       box.hidden = false;
       box.scrollIntoView({ behavior: "smooth", block: "start" });
     } catch (e) { fail(e); }

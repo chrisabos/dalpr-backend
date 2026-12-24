@@ -146,9 +146,9 @@ def _sighting_view(s: Sighting | None, tasking_id: str | None = None) -> dict | 
     return out
 
 
-def tasking_photo(db: Session, agency: User, tasking_id: str) -> bytes:
-    """Photo of the latest sighting that alerted this tasking, if one is kept."""
-    from . import photos
+def tasking_photo(db: Session, agency: User, tasking_id: str, scene: bool = False) -> bytes:
+    """Photo of the latest sighting that alerted this tasking, if one is kept. ``scene``: the full photo."""
+    from . import photos, scenes
     from .services import within_retention
     require_agency(agency)
     t = db.get(Tasking, tasking_id)
@@ -157,10 +157,12 @@ def tasking_photo(db: Session, agency: User, tasking_id: str) -> bytes:
     s = db.execute(select(Sighting).join(TaskingAlert, TaskingAlert.sighting_id == Sighting.id)
                    .where(TaskingAlert.tasking_id == t.id)
                    .order_by(Sighting.observed_at.desc()).limit(1)).scalar_one_or_none()
-    data = photos.read(s.image_ref) if s is not None and s.image_ref and within_retention(s) else None
+    data = None
+    if s is not None and within_retention(s):
+        data = scenes.read(s.id) if scene else photos.read(s.image_ref) if s.image_ref else None
     if data is None:
         raise ServiceError(404, "no_photo", "no photo is kept for this tasking's latest alert")
-    audit.record(db, action="tasking.photo_viewed", actor=agency, target=t.plate,
+    audit.record(db, action="tasking.scene_viewed" if scene else "tasking.photo_viewed", actor=agency, target=t.plate,
                  detail={"tasking_id": t.id, "sighting_id": s.id})
     return data
 
@@ -175,6 +177,9 @@ def tasking_view(db: Session, t: Tasking, include_latest: bool) -> dict:
                             .where(TaskingAlert.tasking_id == t.id)
                             .order_by(Sighting.observed_at.desc()).limit(1)).scalar_one_or_none()
         out["latest_sighting"] = _sighting_view(latest, t.id)
+        if latest is not None:
+            from . import scenes
+            out["latest_sighting"] |= scenes.link(db, latest, f"/v1/taskings/{t.id}/scene")
     return out
 
 
@@ -279,6 +284,7 @@ def deliver_pending(db: Session, limit: int = 200) -> dict:
         # The device uploads the photo just after the sighting, so it may not be here yet: always
         # give the link; it answers 404 until the photo arrives (usually within a minute).
         payload["sighting"]["photo_url"] = f"/v1/taskings/{t.id}/photo"
+        payload["sighting"]["scene_url"] = f"/v1/taskings/{t.id}/scene"  # the full photo; also comes later
         a.attempts += 1
         errors = []
         if bp.alert_webhook_url:

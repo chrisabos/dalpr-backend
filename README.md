@@ -152,6 +152,8 @@ use Stripe PaymentIntents for buyers and Stripe Connect Express + Transfers for 
 | buyer | `GET /v1/purchases/{id}` | the one delivered sighting (audited), with `photo_url` when a photo is kept |
 | buyer | `GET /v1/purchases/{id}/photo` | the vehicle photo for that sighting, to check the read (audited) |
 | contributor | `PUT /v1/sightings/{id}/photo` | raw `image/jpeg` body ≤ 300 KB for one of your own sightings; optional `X-Plate-Box: x1,y1,x2,y2` (fractions of the photo) keeps the plate sharp in the face check |
+| contributor | `PUT /v1/sightings/{id}/scene` | the full photo of one of your sightings, ≤ 1 MB, other plates already blurred; same `X-Plate-Box` header |
+| police agency | `GET /v1/purchases/{id}/scene`, `GET /v1/taskings/{id}/scene` | the full photo for a lookup or alert (audited); `scene_url` and `scene_plate_box` (where the plate is) come with the sighting |
 | camera key | `POST /v1/device/metrics` | daily totals: miles driven (meters), seconds online / moving / reading, plates confirmed / saved. Larger value per day is kept; no positions. Answers with how to count: `timezone` for its days, and `max_stop_s`, the longest stop that is still driving |
 | camera key | `POST /v1/device/tuning` | counts per settings bundle in (plates found, read, seconds), bundles to run out (`app/tuning.py`) |
 | contributor | `GET /v1/me/metrics?days=30` | your cameras' miles and hours: last 7 days, all time, per day |
@@ -162,7 +164,7 @@ use Stripe PaymentIntents for buyers and Stripe Connect Express + Transfers for 
 | agency | `GET /v1/taskings/{id}/photo` | photo of the latest alerted sighting, to confirm before acting (audited) |
 | admin | `/v1/admin/buyers…` | list, verify (approve a subset of declared purposes), reject, suspend |
 | admin | `POST /v1/admin/suppressions` | never sell a plate (protective orders, opt-outs) |
-| admin | `/v1/admin/sightings/flagged`, `…/review`, `…/{id}/photo` | fraud review queue, with the photo |
+| admin | `/v1/admin/sightings/flagged`, `…/review`, `…/{id}/photo`, `…/{id}/scene` | fraud review queue, with the photos |
 | admin | `GET /v1/admin/training`, `/v1/admin/training/images?labeled=`, `…/images/{id}/image` | training images: counts, the labeling queue, one image (audited) |
 | admin | `POST /v1/admin/training/images/{id}/label`, `DELETE …/images/{id}` | type an image's correct plate, or delete the image |
 | contributor | `POST /v1/training/frames` | raw `image/jpeg` whole frame ≤ 4.8 MB for training only, from a paired camera (`X-Upload-Key`, `X-Captured-In`, `X-Frame-Info`) |
@@ -357,6 +359,12 @@ Older cameras don't send them and count as locked. `db.ADDED_COLUMNS` adds the c
   retention purge (plus a sweep for any orphaned file), are never in the DB backups, are served `no-store`,
   and blocked-state sightings (e.g. ME) never get one because the sighting is refused. Clients can't choose
   the stored file name. Files live in the `photos` Docker volume (`PHOTO_DIR`).
+- **Full photos are for police only.** For each sighting the camera also sends the whole picture it read the plate
+  in (`app/scenes.py`), so an agency sees the scene. The camera makes one copy per plate and blurs every other plate it
+  finds, read or not, and every face, so a search never shows another car's plate. The server repeats the face check
+  but has no plate detector, so it relies on the camera for the other plates. Same rules as plate photos: newest per
+  plate, deleted with the sighting, every view audited, not in backups. They are never training images. New ones
+  are refused (cameras retry) when the disk has less than `SCENE_MIN_FREE_MB` (3000) free.
 - **Training images are the one exception to retention.** A copy of each stored photo is kept past the 21 days to
   train the plate reader (`app/training.py`). The copy holds the image and the plate staff type for it, with no time, place or
   driver. It stays linked to its sighting only until the purge deletes that sighting. Images of suppressed

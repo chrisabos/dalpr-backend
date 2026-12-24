@@ -118,6 +118,14 @@ class Sighting(Base):
     )
 
 
+class ScenePhoto(Base):
+    """A sighting has a full photo (app/scenes.py): a file named by the sighting's id."""
+    __tablename__ = "scene_photos"
+    sighting_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    plate_box: Mapped[str | None] = mapped_column(String(64))  # where the plate is, "x1,y1,x2,y2" as fractions
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
 class TrainingImage(Base):
     """A plate photo kept past retention to train the plate reader (app/training.py). Deliberately has no
     time, place or driver: only the image (a file named by ``id``) and the text staff typed for it."""

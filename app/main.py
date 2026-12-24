@@ -14,7 +14,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from starlette.background import BackgroundTask
 
-from . import audit, frames, marks, photos, services, taskings, training, tuning
+from . import audit, frames, marks, photos, scenes, services, taskings, training, tuning
 from .auth import get_db, get_session_factory, hash_key, new_api_key, require_role
 from .db import init_db, utcnow
 from .models import (
@@ -186,19 +186,38 @@ def submit_sightings(body: SightingBatch, background: BackgroundTasks, user=Depe
     return out
 
 
-@app.put("/v1/sightings/{sighting_id}/photo")
-async def upload_photo(sighting_id: str, request: Request, user=Depends(contributor), db: Session = Depends(get_db)):
-    """Raw JPEG body (Content-Type: image/jpeg). One photo per plate: only the newest is kept.
-    Optional X-Plate-Box: where the plate is (photos.parse_plate_box), so the face check keeps it sharp."""
-    from .config import settings
+async def _jpeg_body(request: Request, max_bytes: int) -> bytes:
     if request.headers.get("content-type", "").split(";")[0].strip() != "image/jpeg":
         raise HTTPException(415, "send the photo as image/jpeg")
     body = bytearray()
     async for chunk in request.stream():
         body += chunk
-        if len(body) > settings.photo_max_bytes:
-            raise HTTPException(413, f"photo larger than {settings.photo_max_bytes} bytes")
-    return await run_in_threadpool(services.upload_photo, db, user, sighting_id, bytes(body),
+        if len(body) > max_bytes:
+            raise HTTPException(413, f"photo larger than {max_bytes} bytes")
+    return bytes(body)
+
+
+@app.put("/v1/sightings/{sighting_id}/photo")
+async def upload_photo(sighting_id: str, request: Request, user=Depends(contributor), db: Session = Depends(get_db)):
+    """Raw JPEG body (Content-Type: image/jpeg). One photo per plate: only the newest is kept.
+    Optional X-Plate-Box: where the plate is (photos.parse_plate_box), so the face check keeps it sharp."""
+    from .config import settings
+    body = await _jpeg_body(request, settings.photo_max_bytes)
+    return await run_in_threadpool(services.upload_photo, db, user, sighting_id, body,
+                                   photos.parse_plate_box(request.headers.get("x-plate-box")))
+
+
+@app.put("/v1/sightings/{sighting_id}/scene")
+async def upload_scene(sighting_id: str, request: Request, user=Depends(contributor), db: Session = Depends(get_db)):
+    """The full photo of a sighting (app/scenes.py), with every other plate already blurred by the camera.
+    Same body and header as the plate photo."""
+    from .config import settings
+    try:
+        scenes.check_space()  # before taking the body
+    except photos.PhotoError as e:
+        raise services.ServiceError(e.status, e.code, e.message)
+    body = await _jpeg_body(request, settings.scene_max_bytes)
+    return await run_in_threadpool(services.upload_scene, db, user, sighting_id, body,
                                    photos.parse_plate_box(request.headers.get("x-plate-box")))
 
 
@@ -307,6 +326,13 @@ def get_purchase_photo(purchase_id: str, user=Depends(buyer), db: Session = Depe
     return _jpeg(data)
 
 
+@app.get("/v1/purchases/{purchase_id}/scene")
+def get_purchase_scene(purchase_id: str, user=Depends(buyer), db: Session = Depends(get_db)):
+    data = services.purchase_scene(db, user, purchase_id)
+    db.commit()
+    return _jpeg(data)
+
+
 @app.get("/v1/purchases/{purchase_id}")
 def get_purchase(purchase_id: str, user=Depends(buyer), db: Session = Depends(get_db)):
     return services.purchase_report(db, user, purchase_id)
@@ -347,6 +373,13 @@ def get_tasking(tasking_id: str, user=Depends(buyer), db: Session = Depends(get_
 @app.get("/v1/taskings/{tasking_id}/photo")
 def get_tasking_photo(tasking_id: str, user=Depends(buyer), db: Session = Depends(get_db)):
     data = taskings.tasking_photo(db, user, tasking_id)
+    db.commit()
+    return _jpeg(data)
+
+
+@app.get("/v1/taskings/{tasking_id}/scene")
+def get_tasking_scene(tasking_id: str, user=Depends(buyer), db: Session = Depends(get_db)):
+    data = taskings.tasking_photo(db, user, tasking_id, scene=True)
     db.commit()
     return _jpeg(data)
 
@@ -435,6 +468,17 @@ def admin_photo(sighting_id: str, actor=Depends(admin), db: Session = Depends(ge
     if data is None:
         raise HTTPException(404, "no photo")
     audit.record(db, action="sighting.photo_viewed", actor=actor, target=s.plate, detail={"sighting_id": s.id})
+    db.commit()
+    return _jpeg(data)
+
+
+@app.get("/v1/admin/sightings/{sighting_id}/scene")
+def admin_scene(sighting_id: str, actor=Depends(admin), db: Session = Depends(get_db)):
+    s = db.get(Sighting, sighting_id)
+    data = scenes.read(s.id) if s is not None else None
+    if data is None:
+        raise HTTPException(404, "no full photo")
+    audit.record(db, action="sighting.scene_viewed", actor=actor, target=s.plate, detail={"sighting_id": s.id})
     db.commit()
     return _jpeg(data)
 
