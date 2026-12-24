@@ -60,9 +60,10 @@ def _path(ref: str) -> Path:
     return photo_dir() / f"{name}.jpg"
 
 
-def validate_jpeg(data: bytes) -> None:
-    if len(data) > settings.photo_max_bytes:
-        raise PhotoError(413, "photo_too_large", f"photo larger than {settings.photo_max_bytes} bytes")
+def validate_jpeg(data: bytes, max_bytes: int | None = None) -> None:
+    max_bytes = max_bytes or settings.photo_max_bytes
+    if len(data) > max_bytes:
+        raise PhotoError(413, "photo_too_large", f"photo larger than {max_bytes} bytes")
     if len(data) < 128 or not data.startswith(b"\xff\xd8\xff") or b"\xff\xd9" not in data[-64:]:
         raise PhotoError(422, "not_jpeg", "photo must be a JPEG")
 
@@ -121,30 +122,35 @@ def plate_area(w: int, h: int, box: tuple[float, float, float, float] | None = N
     return int(x1 * w), int(y1 * h), math.ceil(x2 * w), math.ceil(y2 * h)
 
 
-def clean(data: bytes, *, keep_plate: bool = False, plate_box=None) -> tuple[bytes, int]:
+def clean(data: bytes, *, keep_plate: bool = False, plate_box=None, plates=None, max_pixels: int | None = None,
+          quality: int | None = None) -> tuple[bytes, int]:
     """Decode, blur any face, re-encode without metadata. Returns (jpeg, faces blurred).
 
     ``keep_plate``: this is a camera's plate photo, so keep the plate in it sharp (``plate_area``).
+    ``plates``: boxes to keep sharp in a whole picture, as fractions of it. ``max_pixels`` and ``quality``
+    default to the limits for plate photos.
     """
     import cv2
     import numpy as np
 
     from . import faces
 
+    max_pixels = max_pixels or settings.photo_max_pixels
     size = _jpeg_size(data)
     if size is None:
         raise PhotoError(422, "not_jpeg", "photo must be a JPEG")
     w, h = size
-    if w < 8 or h < 8 or w * h > settings.photo_max_pixels:
-        raise PhotoError(422, "bad_photo_size", f"photo must be at most {settings.photo_max_pixels} pixels")
+    if w < 8 or h < 8 or w * h > max_pixels:
+        raise PhotoError(422, "bad_photo_size", f"photo must be at most {max_pixels} pixels")
     img = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
     if img is None:
         raise PhotoError(422, "not_jpeg", "photo could not be decoded")
+    keep = plate_area(w, h, plate_box) if keep_plate else plates and [plate_area(w, h, p) for p in plates]
     try:
-        img, n = faces.blur_faces(img, plate_area(w, h, plate_box) if keep_plate else None)
+        img, n = faces.blur_faces(img, keep)
     except faces.FaceCheckUnavailable:
         raise PhotoError(503, "face_check_unavailable", "photos can't be checked for faces right now; retry later")
-    ok, buf = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, settings.photo_jpeg_quality,
+    ok, buf = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, quality or settings.photo_jpeg_quality,
                                          cv2.IMWRITE_JPEG_OPTIMIZE, 1])
     if not ok:
         raise PhotoError(422, "not_jpeg", "photo could not be re-encoded")

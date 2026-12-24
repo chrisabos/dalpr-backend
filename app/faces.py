@@ -30,6 +30,8 @@ SURE_SCORE = 0.8          # clear faces score 0.84 or more; false alarms on plat
 NMS_THRESHOLD = 0.3
 MIN_DETECT_WIDTH = 960    # enlarge smaller images to this width before detecting (finds small faces)
 MAX_UPSCALE = 3.0
+MAX_DETECT_WIDTH = 2304   # shrink wider pictures to this: at 4608 px the detector needs 1 GB of memory, and at
+                          # this width it still finds faces about 20 px wide in the full-size picture
 FACE_MARGIN = 0.35        # widen each face box by this fraction on every side before blurring
 PLATE_MARGIN = 0.08       # keep a little border around the plate sharp too
 
@@ -72,9 +74,9 @@ def detect(img) -> list[tuple[int, int, int, int, float]]:
     if img is None or not hasattr(img, "shape") or img.ndim != 3 or img.shape[0] < 8 or img.shape[1] < 8:
         return []
     h, w = img.shape[:2]
-    scale = min(MAX_UPSCALE, max(1.0, MIN_DETECT_WIDTH / w))
+    scale = MAX_DETECT_WIDTH / w if w > MAX_DETECT_WIDTH else min(MAX_UPSCALE, max(1.0, MIN_DETECT_WIDTH / w))
     src = img if scale == 1.0 else cv2.resize(img, (round(w * scale), round(h * scale)),
-                                              interpolation=cv2.INTER_LINEAR)
+                                              interpolation=cv2.INTER_AREA if scale < 1 else cv2.INTER_LINEAR)
     d = _get_detector()
     try:
         with _lock:  # one shared detector object; its input size is set per call
@@ -102,18 +104,23 @@ def _overlap(a, b) -> bool:
     return min(a[2], b[2]) > max(a[0], b[0]) and min(a[3], b[3]) > max(a[1], b[1])
 
 
+def _boxes(protect) -> list:
+    """One box, a list of them, or None, as a list."""
+    if protect is None or len(protect) == 0:
+        return []
+    return list(protect) if hasattr(protect[0], "__len__") else [protect]
+
+
 def obscure(img, boxes, protect=None):
-    """Pixelate + blur each box (widened by FACE_MARGIN) in place; keep ``protect`` (the plate) sharp."""
+    """Pixelate + blur each box (widened by FACE_MARGIN) in place; keep ``protect`` (the plate, or a
+    list of plates) sharp."""
     import cv2
 
     if not boxes:
         return img
     h, w = img.shape[:2]
-    keep = None
-    if protect is not None:
-        px1, py1, px2, py2 = _widen(protect, w, h, PLATE_MARGIN)
-        if px2 > px1 and py2 > py1:
-            keep = (px1, py1, px2, py2, img[py1:py2, px1:px2].copy())
+    keep = [(x1, y1, x2, y2, img[y1:y2, x1:x2].copy())
+            for x1, y1, x2, y2 in (_widen(p, w, h, PLATE_MARGIN) for p in _boxes(protect)) if x2 > x1 and y2 > y1]
     for b in boxes:
         x1, y1, x2, y2 = _widen(b, w, h, FACE_MARGIN)
         if x2 - x1 < 2 or y2 - y1 < 2:
@@ -124,19 +131,20 @@ def obscure(img, boxes, protect=None):
         pix = cv2.resize(small, (x2 - x1, y2 - y1), interpolation=cv2.INTER_NEAREST)
         k = max(3, (min(x2 - x1, y2 - y1) // 4) | 1)
         img[y1:y2, x1:x2] = cv2.GaussianBlur(pix, (k, k), 0)
-    if keep is not None:
-        px1, py1, px2, py2, sharp = keep
-        img[py1:py2, px1:px2] = sharp
+    for x1, y1, x2, y2, sharp in keep:
+        img[y1:y2, x1:x2] = sharp
     return img
 
 
 def blur_faces(img, plate_box=None) -> tuple[object, int]:
     """Returns (img with every detected face obscured, number of faces). Modifies ``img`` in place.
 
+    ``plate_box``: the plate to keep sharp, or a list of plates in a whole picture.
+
     Raises FaceCheckUnavailable if the detector can't run: the caller must then drop the photo.
     """
     found = detect(img)
-    on_plate = [f[:4] for f in found if plate_box and f[4] >= SURE_SCORE and _overlap(f, plate_box)]
+    on_plate = [f[:4] for f in found if f[4] >= SURE_SCORE and any(_overlap(f, p) for p in _boxes(plate_box))]
     obscure(img, [f[:4] for f in found if f[:4] not in on_plate], plate_box)
     obscure(img, on_plate)
     return img, len(found)
