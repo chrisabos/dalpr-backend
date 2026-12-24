@@ -57,7 +57,7 @@ SPACE: dict[str, tuple[list, object]] = {
 # shutter, up to ``night_shutter_us``. So that is what is tried at night.
 SPACES = {
     "day": SPACE,
-    "night": {"night_shutter_us": ([1000, 2000, 4000], 2000), **{k: v for k, v in SPACE.items() if k != "shutter_us"}},
+    "night": {"night_shutter_us": ([2000, 4000, 8000], 4000), **{k: v for k, v in SPACE.items() if k != "shutter_us"}},
 }
 LIGHTS = {"day": 2, "night": 1}   # name -> id of its tuning_state row (1 was there first, from drives after dark)
 TRIALS = 3
