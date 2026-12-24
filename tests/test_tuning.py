@@ -13,18 +13,23 @@ from tests.test_training import expire, label, queue
 RUN = "run-00000001"
 
 
-def sync(client, dev, counts=(), run=RUN, unsupported=()):
+def sync(client, dev, counts=(), run=RUN, unsupported=(), light="day"):
     r = client.post("/v1/device/tuning", headers=dev, json={
-        "run_id": run, "unsupported": list(unsupported),
+        "run_id": run, "unsupported": list(unsupported), "by_light": True,
         "counts": [dict(zip(("bundle", "found", "read", "seconds"), c)) for c in counts]})
     assert r.status_code == 200, r.text
-    return r.json()
+    p = r.json()
+    return {**p, "bundles": [b for b in p["bundles"] if b["light"] == light]}
 
 
-def summary(client):
+def of(body, light="day"):
+    return next(t for t in body["lights"] if t["light"] == light)
+
+
+def summary(client, light="day"):
     r = client.get("/v1/admin/tuning", headers=ADMIN)
     assert r.status_code == 200, r.text
-    return r.json()
+    return of(r.json(), light)
 
 
 def read_plate(client, dev, bundle, plate="ABC123"):
@@ -143,10 +148,11 @@ def test_climbs_to_the_best_bundle_and_stops(client, Session):
 def test_paused_cameras_run_only_the_best(client):
     _, dev = paired(client)
     best = sync(client, dev)["bundles"][0]
-    r = client.post("/v1/admin/tuning", headers=ADMIN, json={"enabled": False})
-    assert r.json()["enabled"] is False and r.json()["at_maximum"] is False
+    r = client.post("/v1/admin/tuning", headers=ADMIN, json={"light": "day", "enabled": False})
+    assert of(r.json())["enabled"] is False and of(r.json())["at_maximum"] is False
+    assert of(r.json(), "night")["enabled"] and len(sync(client, dev, light="night")["bundles"]) == 4
     assert sync(client, dev)["bundles"] == [best]
-    client.post("/v1/admin/tuning", headers=ADMIN, json={"enabled": True})
+    client.post("/v1/admin/tuning", headers=ADMIN, json={"light": "day", "enabled": True})
     assert len(sync(client, dev)["bundles"]) == 4
 
 
@@ -170,3 +176,51 @@ def test_needs_a_camera_key_and_staff(client):
     assert client.post("/v1/device/tuning", json=body).status_code == 401
     assert b.post("/v1/device/tuning", body).status_code == 403
     assert client.get("/v1/admin/tuning", headers=dev).status_code == 403
+
+
+def test_day_and_night_are_judged_apart(client, Session):
+    _, dev = paired(client)
+    day, night = sync(client, dev)["bundles"], sync(client, dev, light="night")["bundles"]
+    assert {"shutter_us": 500} in [b["settings"] for b in day]
+    assert {"night_shutter_us": 2000} in [b["settings"] for b in night]
+    assert not {b["id"] for b in day} & {b["id"] for b in night}
+    with Session() as db:   # at night the first trial is clearly worse
+        for b in night:
+            db.get(TuningBundle, b["id"]).past_reviewed = 100
+            db.get(TuningBundle, b["id"]).past_right = 0 if b is night[1] else 90
+        db.commit()
+    sync(client, dev, [(b["id"], 400, 300, 36000) for b in night])
+    assert summary(client, "night")["past"][0]["settings"] == night[1]["settings"]
+    assert sync(client, dev)["bundles"] == day and not summary(client)["past"]      # still being tried by day
+
+
+def test_a_camera_that_cannot_tell_day_from_night_gets_no_bundles(client):
+    _, dev = paired(client)
+    r = client.post("/v1/device/tuning", headers=dev, json={"run_id": RUN})
+    assert r.status_code == 200 and r.json()["bundles"] == []
+
+
+def test_results_from_before_the_split_are_set_aside_as_night(client):
+    """The bundles and the state row (id 1) of a server that ran one test for everything, then both tests start fresh."""
+    from sqlalchemy import create_engine, inspect, text
+    from sqlalchemy.orm import Session as S
+    from app.db import Base, add_missing_columns
+    eng = create_engine("sqlite://")
+    Base.metadata.create_all(eng)
+    row = ("INSERT INTO tuning_bundles (id, round, position, is_best, settings, change, status, past_reviewed, past_right,"
+           " created_at) VALUES ('{}', 1, {}, {}, '{}', '{}', 'running', 98, 3, '2026-12-24 01:00:00')")
+    with eng.begin() as c:
+        c.execute(text("ALTER TABLE tuning_bundles DROP COLUMN light"))
+        c.execute(text("INSERT INTO tuning_state (id, enabled, round) VALUES (1, 0, 1)"))
+        c.exec_driver_sql(row.format("best", 0, 1, "{}", ""))
+        c.exec_driver_sql(row.format("fast", 1, 0, '{"shutter_us": 500}', "shutter_us: 1000 to 500"))
+    add_missing_columns(eng)
+    assert "light" in {c["name"] for c in inspect(eng).get_columns("tuning_bundles")}
+    with S(eng) as db:
+        s = tuning.summary(db)
+    day, night = of(s), of(s, "night")
+    assert [(b["id"], b["status"], b["reviewed"]) for b in night["past"]] == [("best", "restarted", 98), ("fast", "restarted", 98)]
+    assert night["round"] == 2 and night["enabled"] is False                # a pause carries over to night
+    assert day["enabled"] and not day["past"]
+    for t in (day, night):
+        assert len(t["bundles"]) == 4 and all(b["reviewed"] == 0 for b in t["bundles"])

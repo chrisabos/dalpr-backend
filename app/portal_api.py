@@ -717,7 +717,7 @@ def device_tuning(body: tuning.DeviceTuningIn, request: Request, user=Depends(co
     if device is None:  # as for metrics: not 401/403, which would stop this camera's plate uploads
         raise HTTPException(409, "camera not paired: run `dalpr pair` to take part in tuning")
     tuning.record_counts(db, device.id, body)
-    return tuning.plan(db)
+    return tuning.plan(db, body.by_light)
 
 
 # ---------------------------------------------------------------- operator console extras

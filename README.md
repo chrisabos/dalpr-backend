@@ -166,7 +166,7 @@ use Stripe PaymentIntents for buyers and Stripe Connect Express + Transfers for 
 | admin | `GET /v1/admin/training`, `/v1/admin/training/images?labeled=`, `…/images/{id}/image` | training images: counts, the labeling queue, one image (audited) |
 | admin | `POST /v1/admin/training/images/{id}/label`, `DELETE …/images/{id}` | type an image's correct plate, or delete the image |
 | admin | `GET /v1/admin/training/export` | zip of labeled images with `train.csv` and `val.csv` (`image_path,plate_text,plate_region`) |
-| admin | `GET /v1/admin/tuning`, `POST /v1/admin/tuning {"enabled"}` | camera tuning: this round, past rounds, pause or resume |
+| admin | `GET /v1/admin/tuning`, `POST /v1/admin/tuning {"light", "enabled"}` | camera tuning: for day and for night: this round, past rounds, pause or resume |
 | admin | `POST /v1/admin/purchases/{id}/refund` | reversing ledger entries |
 | admin | `POST /v1/admin/retention/purge` | delete sightings past retention |
 | admin | `GET /v1/admin/audit`, `/v1/admin/audit/verify` | query log; verify hash chain |
@@ -296,6 +296,8 @@ chain check; and portal accounts (add staff, turn off, reset sign-in).
 Cameras try different settings while they drive, and the server keeps what works (`app/tuning.py`). The score is
 **plates read right, as confirmed by staff, out of all plates the camera's first scan found**.
 
+- Day and night are separate tests, each with its own rounds, best settings and pause button. The camera tells them apart
+  by the height of the sun and counts nothing around sunrise and sunset. Cameras before 0.17.0 can't, so they get no bundles.
 - A round has the best settings so far and up to three others, each one step away in one setting. Cameras fetch
   them when they start with internet, switch between them every 3 minutes, and report counts only.
 - Staff check reads in the *Training images* tab. Reads from the current round come first. Typing the same plate the
@@ -305,7 +307,7 @@ Cameras try different settings while they drive, and the server keeps what works
   under 75% as many plates per hour as the best.
 - When no single step helps any more, cameras run the best settings. The *Camera tuning* tab shows all of this and has a
   pause button.
-- To add a setting, add it to `SPACE` here and to `TUNABLE` in dalpr-device `device/tuning.py`.
+- To add a setting, add it to `SPACE` here (or to night alone, in `SPACES`) and to `TUNABLE` in dalpr-device `device/tuning.py`.
 
 ### Page security
 
