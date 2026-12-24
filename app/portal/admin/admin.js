@@ -113,7 +113,7 @@
 
   async function startTraining() {
     Object.assign(training, { items: [], at: -1, done: $("training-filter").value === "done", busy: false });
-    await Promise.all([trainingStep(1), loadFrames(false)]);
+    await Promise.all([trainingStep(1), loadFrames(false), window.MarkPlates.start()]);
   }
 
   // Whole photos from cameras (training only, never plate reads), a page at a time.
@@ -135,7 +135,8 @@
         const url = URL.createObjectURL(await api("GET", `${item.image_url}?small=true`));
         frameUrls.push(url);
         const found = item.finds && item.finds.boxes.length;
-        const about = [item.light, item.finds ? `camera found ${found} plate${found === 1 ? "" : "s"}` : ""].filter(Boolean).join(", ");
+        // What the camera found is shown only once the photo is marked, so that it can't steer the marking.
+        const about = [item.light, item.plates ? `${item.plates.length} marked` : "not marked yet", item.finds && item.plates ? `camera found ${found} plate${found === 1 ? "" : "s"}` : ""].filter(Boolean).join(", ");
         const card = el("figure", {},
           el("a", { href: item.image_url, target: "_blank", rel: "noopener" }, el("img", { class: "photo", src: url, alt: "Whole photo from a camera" })),
           el("figcaption", { class: "muted small" }, about),

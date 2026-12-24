@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 class ContributorSignup(BaseModel):
@@ -81,6 +81,22 @@ class VerifyBuyerIn(BaseModel):
 class TrainingLabelIn(BaseModel):
     plate: str = Field(max_length=32)
     plate_region: str | None = Field(default=None, pattern=r"^[A-Za-z]{2}$")
+
+
+class MarkedPlateIn(BaseModel):
+    box: list[float] = Field(min_length=4, max_length=4)  # x1, y1, x2, y2 as fractions of the photo
+    readable: bool = True
+
+    @field_validator("box")
+    @classmethod
+    def _inside(cls, b):
+        if not (0 <= b[0] < b[2] <= 1 and 0 <= b[1] < b[3] <= 1):
+            raise ValueError("a box is left, top, right, bottom, as fractions of the photo")
+        return [round(v, 5) for v in b]
+
+
+class MarkFrameIn(BaseModel):
+    plates: list[MarkedPlateIn] = Field(max_length=100)  # empty: there is no plate in the photo
 
 
 class SuppressIn(BaseModel):

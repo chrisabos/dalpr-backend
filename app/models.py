@@ -156,6 +156,9 @@ class TrainingFrame(Base):
     # What the camera's plate finder saw in this picture, for counting the plates it misses. None: it wasn't run.
     # {"model": str, "boxes": [{"box": [x1, y1, x2, y2] as fractions, "conf": float, "view": str}]}
     finds: Mapped[dict | None] = mapped_column(JSON(none_as_null=True))
+    # The plates staff marked in it (app/marks.py): [{"box": [x1, y1, x2, y2] as fractions, "readable": bool}].
+    # None: nobody has checked the photo yet. An empty list: checked, and there is no plate in it.
+    plates: Mapped[list | None] = mapped_column(JSON(none_as_null=True))
 
 
 class SuppressedPlate(Base):

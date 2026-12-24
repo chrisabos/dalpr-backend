@@ -14,7 +14,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from starlette.background import BackgroundTask
 
-from . import audit, frames, photos, scenes, services, taskings, training, tuning
+from . import audit, frames, marks, photos, scenes, services, taskings, training, tuning
 from .auth import get_db, get_session_factory, hash_key, new_api_key, require_role
 from .db import init_db, utcnow
 from .models import (
@@ -22,7 +22,7 @@ from .models import (
     TrainingFrame, TrainingImage, User,
 )
 from .schemas import (
-    TrainingLabelIn,
+    MarkFrameIn, TrainingLabelIn,
     AlertSettingsIn, TaskingIn,
     BuyerSignup, ContributorSignup, PayoutAccountIn, PurchaseIn, PurchaseOut, RefundIn, ReviewSightingIn,
     SightingBatch, SightingResult, SignupResponse, SuppressIn, VerifyBuyerIn,
@@ -590,6 +590,41 @@ def export_training_frames(actor=Depends(admin), db: Session = Depends(get_db)):
     db.commit()
     return StreamingResponse(frames.export_zip(rows), media_type="application/zip", headers={
         "Content-Disposition": 'attachment; filename="training-photos.zip"', "Cache-Control": "private, no-store"})
+
+
+@app.put("/v1/admin/training/frames/{frame_id}/plates")
+def mark_training_frame(frame_id: str, body: MarkFrameIn, actor=Depends(admin), db: Session = Depends(get_db)):
+    """Every plate a person sees in the photo (app/marks.py); an empty list if there is none. Replaces earlier marks.
+    ``camera`` in the answer says what the camera's finder found and missed, null if it wasn't run."""
+    row = _training_frame(db, frame_id)
+    marks.save(row, [p.model_dump() for p in body.plates])
+    audit.record(db, action="training.frame_marked", actor=actor, target=frame_id, detail={"plates": len(body.plates)})
+    return {**frames.describe(row), "camera": marks.compare(row.plates, row.finds) if row.finds else None}
+
+
+@app.get("/v1/admin/training/marks")
+def training_marks(after: str | None = None, marked: bool = False, actor=Depends(admin), db: Session = Depends(get_db)):
+    """How far marking is, how the camera's finder scores on the marked photos, and the next photo to mark (or, with
+    ``marked``, to look at again)."""
+    row = marks.next_photo(db, after, marked)
+    item = None
+    if row is not None:
+        item = {**frames.describe(row), "image_url": f"/v1/admin/training/frames/{row.id}/image",
+                "camera": marks.compare(row.plates, row.finds) if marked and row.finds else None}
+        if not marked:
+            item.pop("finds")  # seeing these first would steer the person marking
+    return {**marks.progress(db), "camera": marks.score(db), "item": item}
+
+
+@app.get("/v1/admin/training/marks/export")
+def export_training_marks(actor=Depends(admin), db: Session = Depends(get_db)):
+    """The marked photos with photos.csv and boxes.csv, ready for dalpr-device ``trainer.finder``."""
+    rows = marks.marked(db)
+    about, sheets = [frames.describe(r) for r in rows], marks.sheets(rows)
+    audit.record(db, action="training.marks_exported", actor=actor, detail={"images": len(rows)})
+    db.commit()
+    return StreamingResponse(frames.export_zip(about, sheets), media_type="application/zip", headers={
+        "Content-Disposition": 'attachment; filename="marked-photos.zip"', "Cache-Control": "private, no-store"})
 
 
 @app.get("/v1/admin/training/frames/{frame_id}/image")
