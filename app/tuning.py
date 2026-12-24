@@ -28,10 +28,10 @@ from __future__ import annotations
 import json
 import random
 from dataclasses import dataclass
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field
-from sqlalchemy import case, func, select
+from sqlalchemy import case, func, select, update
 from sqlalchemy.orm import Session
 
 from .db import utcnow
@@ -60,6 +60,11 @@ SPACES = {
     "night": {"night_shutter_us": ([2000, 4000, 8000], 4000), **{k: v for k, v in SPACE.items() if k != "shutter_us"}},
 }
 LIGHTS = {"day": 2, "night": 1}   # name -> id of its tuning_state row (1 was there first, from drives after dark)
+# How a plate looked in the camera's picture, and how far one that the first scan found then got (dalpr-device
+# device/looks.py and finds.py): no text read, text but never confident enough, or read.
+LOOKS = ("clear", "small", "dark", "washed", "blurred")
+STAGES = ("unread", "unsure", "read")
+STEPS = {f"{look}.{stage}" for look in LOOKS for stage in STAGES} | {"kept"}
 TRIALS = 3
 ROTATE_S = 180
 
@@ -81,6 +86,7 @@ class CountIn(BaseModel):
     found: int = Field(ge=0, le=100_000_000)
     read: int = Field(ge=0, le=100_000_000)
     seconds: int = Field(ge=0, le=1_000_000_000)
+    steps: dict[str, Annotated[int, Field(ge=0, le=100_000_000)]] = Field(default={}, max_length=50)
 
 
 class DeviceTuningIn(BaseModel):
@@ -168,6 +174,8 @@ def record_counts(db: Session, device_id: str, body: DeviceTuningIn) -> None:
         row.found = max(row.found, c.found)
         row.read = max(row.read, min(c.read, c.found))
         row.seconds = max(row.seconds, c.seconds)
+        old = row.steps or {}
+        row.steps = {k: max(old.get(k, 0), c.steps.get(k, 0)) for k in sorted(STEPS & (set(old) | set(c.steps)))}
     for bundle_id in body.unsupported:
         b = known.get(bundle_id)
         if b is not None and b.status == RUNNING and not b.is_best:
@@ -180,6 +188,13 @@ def bundle_for(db: Session, bundle_id: str | None) -> str | None:
     return bundle_id if bundle_id and db.get(TuningBundle, bundle_id) is not None else None
 
 
+def received(db: Session, bundle_id: str | None) -> None:
+    """A plate read with this bundle has arrived."""
+    if bundle_id:
+        db.execute(update(TuningBundle).where(TuningBundle.id == bundle_id)
+                   .values(received=TuningBundle.received + 1).execution_options(synchronize_session=False))
+
+
 def record_review(db: Session, sighting_id: str | None, plate: str | None) -> None:
     """Staff typed ``plate`` for this sighting's photo, or None when they couldn't read it (which means
     the read isn't confirmed). Typing it again replaces the earlier answer."""
@@ -190,9 +205,17 @@ def record_review(db: Session, sighting_id: str | None, plate: str | None) -> No
     if row is None:
         row = TuningReview(sighting_id=s.id, bundle_id=s.bundle_id)
         db.add(row)
-    row.right = plate == s.plate
+    row.right, row.unreadable, row.look = plate == s.plate, plate is None, s.look
     db.flush()
     advance(db, db.get(TuningBundle, s.bundle_id).light)
+
+
+def _add_review(looks: dict[str, list[int]], r: TuningReview) -> None:
+    """Add a review to {look: [reviewed, right, unreadable]}."""
+    t = looks.setdefault(r.look or "unknown", [0, 0, 0])
+    t[0] += 1
+    t[1] += int(r.right)
+    t[2] += int(r.unreadable)
 
 
 def fold_purged(db: Session) -> int:
@@ -202,6 +225,9 @@ def fold_purged(db: Session) -> int:
         b = db.get(TuningBundle, r.bundle_id)
         b.past_reviewed += 1
         b.past_right += int(r.right)
+        past = {k: list(v) for k, v in (b.past_looks or {}).items()}
+        _add_review(past, r)
+        b.past_looks = past
         db.delete(r)
     db.flush()
     return len(rows)
@@ -341,6 +367,30 @@ def _view(b: TuningBundle, t: Tally) -> dict:
             "started_at": b.created_at, "ended_at": b.ended_at}
 
 
+def steps(db: Session, bundles: list[TuningBundle]) -> dict:
+    """Where plates are lost in this round, from the camera's first scan to a read that staff confirmed. The camera's
+    counts are of plates whose pass is over; those from cameras before 0.19.0 have no steps and are left out."""
+    ids = [b.id for b in bundles]
+    sums: dict[str, int] = {}
+    for row in db.scalars(select(TuningCount).where(TuningCount.bundle_id.in_(ids))):
+        for k, n in (row.steps or {}).items():
+            sums[k] = sums.get(k, 0) + n
+    reviews: dict[str, list[int]] = {}
+    for b in bundles:
+        for look, t in (b.past_looks or {}).items():
+            reviews[look] = [x + y for x, y in zip(reviews.get(look, [0, 0, 0]), t)]
+    for r in db.scalars(select(TuningReview).where(TuningReview.bundle_id.in_(ids))):
+        _add_review(reviews, r)
+    looks = []
+    for look in LOOKS:
+        unread, unsure, read = (sums.get(f"{look}.{s}", 0) for s in STAGES)
+        reviewed, right, unreadable = reviews.get(look, [0, 0, 0])
+        looks.append({"look": look, "found": unread + unsure + read, "text": unsure + read, "read": read,
+                      "reviewed": reviewed, "right": right, "unreadable": unreadable})
+    total = {k: sum(x[k] for x in looks) for k in ("found", "text", "read", "reviewed", "right", "unreadable")}
+    return {**total, "kept": sums.get("kept", 0), "received": sum(b.received for b in bundles), "looks": looks}
+
+
 def summary(db: Session) -> dict:
     """For the operator console, for day and for night: the current round, what is still needed, and past rounds."""
     return {"lights": [_summary(db, light) for light in LIGHTS]}
@@ -361,7 +411,7 @@ def _summary(db: Session, light: str) -> dict:
             v["chance_better"] = round(chance_better(t[now[0].id], t[b.id]), 2)
         bundles.append(v)
     return {"light": light, "defaults": {k: d for k, (_, d) in SPACES[light].items()}, "enabled": state.enabled, "round": state.round,
-            "at_maximum": len(now) == 1 and state.enabled, "bundles": bundles,
+            "at_maximum": len(now) == 1 and state.enabled, "bundles": bundles, "steps": steps(db, now),
             "past": [_view(b, t[b.id]) for b in past]}
 
 
