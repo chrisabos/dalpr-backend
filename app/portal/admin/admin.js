@@ -217,7 +217,7 @@
   // Where plates are lost, from the camera's first scan to a read that staff confirmed.
   function stepsBlock(s) {
     const head = el("h3", {}, "Where plates are lost");
-    if (!s.found) return [head, el("p", { class: "muted" }, "Nothing counted yet. This needs camera version 0.19.0 or later.")];
+    if (!s.found) return [head, el("p", { class: "muted" }, "Nothing counted yet. This needs camera version 0.21.0 or later.")];
     const share = (n, of) => (of ? percent(n / of) : "");
     const wrong = s.reviewed - s.right - s.unreadable;
     const rows = [

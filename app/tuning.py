@@ -369,7 +369,7 @@ def _view(b: TuningBundle, t: Tally) -> dict:
 
 def steps(db: Session, bundles: list[TuningBundle]) -> dict:
     """Where plates are lost in this round, from the camera's first scan to a read that staff confirmed. The camera's
-    counts are of plates whose pass is over; those from cameras before 0.19.0 have no steps and are left out."""
+    counts are of plates whose pass is over; those from cameras before 0.21.0 have no steps and are left out."""
     ids = [b.id for b in bundles]
     sums: dict[str, int] = {}
     for row in db.scalars(select(TuningCount).where(TuningCount.bundle_id.in_(ids))):
