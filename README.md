@@ -167,6 +167,8 @@ use Stripe PaymentIntents for buyers and Stripe Connect Express + Transfers for 
 | admin | `POST /v1/admin/training/images/{id}/label`, `DELETE …/images/{id}` | type an image's correct plate, or delete the image |
 | contributor | `POST /v1/training/frames` | raw `image/jpeg` whole frame ≤ 4.8 MB for training only, from a paired camera (`X-Upload-Key`, `X-Captured-In`, `X-Frame-Info`) |
 | admin | `/v1/admin/training/frames`, `…/{id}/image`, `…/export`, `DELETE …/{id}` | whole training photos: list, view, download all, delete (audited) |
+| admin | `GET /v1/admin/training/marks?after=&marked=`, `PUT /v1/admin/training/frames/{id}/plates` | marking plates in whole photos: progress, the camera's found/missed totals and the next photo; save its boxes (audited) |
+| admin | `GET /v1/admin/training/marks/export` | zip of marked photos with `photos.csv` and `boxes.csv`, for dalpr-device `trainer.finder` |
 | admin | `GET /v1/admin/training/export` | zip of labeled images with `train.csv` and `val.csv` (`image_path,plate_text,plate_region`) |
 | admin | `GET /v1/admin/tuning`, `POST /v1/admin/tuning {"light", "enabled"}` | camera tuning: for day and for night: this round, past rounds, pause or resume |
 | admin | `POST /v1/admin/purchases/{id}/refund` | reversing ledger entries |
@@ -310,6 +312,14 @@ Cameras try different settings while they drive, and the server keeps what works
 - When no single step helps any more, cameras run the best settings. The *Camera tuning* tab shows all of this and has a
   pause button.
 - To add a setting, add it to `SPACE` here (or to night alone, in `SPACES`) and to `TUNABLE` in dalpr-device `device/tuning.py`.
+
+### Marking plates
+
+In *Training images*, *Mark plates*, staff draw a box around every plate in a whole training photo and flag those too
+small or blurred to read (`app/marks.py`). A photo with no plates is saved as such. The boxes the camera's own finder made
+are shown only after a photo is saved, so they can't steer the person marking. Comparing the two gives the plates the first scan
+missed, which the camera tuning score can't see. The download trains the plate finder (dalpr-device `trainer/README.md`): about a
+fifth of drives are kept for checking, and photos of one drive are never on both sides.
 
 ### Page security
 

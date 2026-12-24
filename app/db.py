@@ -54,6 +54,7 @@ ADDED_COLUMNS = [
     ("training_frames", "shutter_us", "INTEGER"),
     ("training_frames", "focus_m", "FLOAT"),
     ("training_frames", "finds", "JSON"),
+    ("training_frames", "plates", "JSON"),
     # Bundles from before day and night were tested apart were only driven after dark.
     ("tuning_bundles", "light", "VARCHAR(8) NOT NULL DEFAULT 'night'"),
 ]

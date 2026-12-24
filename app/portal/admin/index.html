@@ -10,6 +10,7 @@
 <script src="/brand/theme.js"></script>
 <script src="../common.js" defer></script>
 <script src="map.js" defer></script>
+<script src="marks.js" defer></script>
 <script src="admin.js" defer></script>
 </head>
 <body>
@@ -125,6 +126,37 @@
         <h2>Download for training</h2>
         <p class="muted">A zip of every labeled image, with the plates in train.csv and val.csv. About 15% of plates go to val.csv, for checking the new model, and no plate is in both.</p>
         <a class="button" href="/v1/admin/training/export" download>Download labeled images</a>
+      </div>
+      <div class="card">
+        <div class="row">
+          <h2>Mark plates</h2>
+          <label class="inline">Show <select id="mark-filter">
+            <option value="" selected>Photos to mark</option><option value="done">Already marked</option>
+          </select></label>
+        </div>
+        <p class="muted">Draw a box around every plate you can see in a whole photo, also far away and on parked cars. This teaches the plate finder, and shows how many plates the camera missed.</p>
+        <p id="mark-progress" class="muted">Loading&hellip;</p>
+        <p id="mark-score" hidden></p>
+        <p id="mark-last" class="muted small" role="status"></p>
+        <div id="mark-item" hidden>
+          <div class="mark-tools">
+            <button id="mark-out" type="button" class="secondary" aria-label="Zoom out">&minus;</button>
+            <button id="mark-in" type="button" class="secondary" aria-label="Zoom in">+</button>
+            <button id="mark-fit" type="button" class="secondary">Whole photo</button>
+            <button id="mark-move" type="button" class="secondary" aria-pressed="false">Move photo</button>
+            <span id="mark-count" class="muted small"></span>
+          </div>
+          <canvas id="mark-canvas" class="mark-canvas" tabindex="0" role="img" aria-label="Whole photo. Drag to draw a box around a plate."></canvas>
+          <p class="muted small"><span id="mark-key"></span> Scroll to zoom. Drag to draw. Hold Shift and drag to move the photo. Click a box to select it.</p>
+          <div class="actions">
+            <button id="mark-save" type="button">Save and next</button>
+            <button id="mark-none" type="button" class="secondary">No plates in this photo</button>
+            <button id="mark-blur" type="button" class="secondary">Too small or blurred to read</button>
+            <button id="mark-remove" type="button" class="secondary">Remove box</button>
+            <button id="mark-skip" type="button" class="secondary">Skip</button>
+          </div>
+        </div>
+        <a id="mark-download" class="button" href="/v1/admin/training/marks/export" download hidden>Download marked photos</a>
       </div>
       <div class="card">
         <h2>Whole photos</h2>

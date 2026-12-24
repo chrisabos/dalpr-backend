@@ -179,7 +179,7 @@ def listing(db: Session, limit: int, after: str | None = None) -> list[dict]:
 
 
 def describe(row: TrainingFrame) -> dict:
-    return {k: getattr(row, k) for k in ("id", "drive", "light", "gain", "shutter_us", "focus_m", "finds")}
+    return {k: getattr(row, k) for k in ("id", "drive", "light", "gain", "shutter_us", "focus_m", "finds", "plates")}
 
 
 def summary(db: Session) -> dict:
@@ -227,9 +227,9 @@ class _Pipe:
         return out
 
 
-def export_zip(rows: list[dict]):
+def export_zip(rows: list[dict], sheets: dict[str, str] | None = None):
     """Yields a zip of the photos and ``frames.jsonl`` (one ``describe`` per line), a photo at a time: all of them
-    together can be several GB, too much for memory or a temporary file."""
+    together can be several GB, too much for memory or a temporary file. ``sheets`` are more files to put in."""
     pipe, lines = _Pipe(), []
     with zipfile.ZipFile(pipe, "w", zipfile.ZIP_STORED) as z:
         for r in rows:
@@ -240,4 +240,6 @@ def export_zip(rows: list[dict]):
             lines.append(json.dumps({"file": f"frames/{r['id']}.jpg", **r}))
             yield pipe.take()
         z.writestr(zipfile.ZipInfo("frames.jsonl"), "".join(f"{line}\n" for line in lines))
+        for name, text in (sheets or {}).items():
+            z.writestr(zipfile.ZipInfo(name), text)
     yield pipe.take()

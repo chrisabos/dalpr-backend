@@ -59,7 +59,7 @@ def test_nothing_says_when_where_or_who(client, Session, training_dir):
     key = str(uuid.uuid4())
     send(client, dev, key=key)
     assert {c.key for c in inspect(TrainingFrame).columns} == {
-        "id", "drive", "light", "gain", "shutter_us", "focus_m", "finds"}
+        "id", "drive", "light", "gain", "shutter_us", "focus_m", "finds", "plates"}
     with Session() as db:
         row = db.scalars(select(TrainingFrame)).one()
         assert key.replace("-", "") != row.id and key != row.id
