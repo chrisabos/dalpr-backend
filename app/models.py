@@ -10,7 +10,7 @@ import uuid
 from datetime import datetime
 
 from sqlalchemy import (
-    JSON, BigInteger, Boolean, DateTime, Enum, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint,
+    JSON, BigInteger, Boolean, DateTime, Enum, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint, false,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -110,6 +110,7 @@ class Sighting(Base):
     gps_locked: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1", nullable=False)
     gps_fix_age_s: Mapped[float | None] = mapped_column(Float)
     bundle_id: Mapped[str | None] = mapped_column(String(32))  # camera settings it was read with (app/tuning.py)
+    look: Mapped[str | None] = mapped_column(String(8))  # clear, small, dark, washed or blurred, as the camera saw it
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
     __table_args__ = (
@@ -508,6 +509,8 @@ class TuningBundle(Base):
     # Reviews of sightings that have been purged since. The rest are in tuning_reviews.
     past_reviewed: Mapped[int] = mapped_column(Integer, default=0)
     past_right: Mapped[int] = mapped_column(Integer, default=0)
+    past_looks: Mapped[dict | None] = mapped_column(JSON)  # the same by look: {look: [reviewed, right, unreadable]}
+    received: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)  # plates that arrived
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     ended_at: Mapped[datetime | None] = mapped_column(DateTime)
 
@@ -522,6 +525,7 @@ class TuningCount(Base):
     found: Mapped[int] = mapped_column(BigInteger, default=0)
     read: Mapped[int] = mapped_column(BigInteger, default=0)
     seconds: Mapped[int] = mapped_column(BigInteger, default=0)
+    steps: Mapped[dict | None] = mapped_column(JSON)  # how far found plates got (tuning.STEPS)
 
 
 class TuningReview(Base):
@@ -530,3 +534,5 @@ class TuningReview(Base):
     sighting_id: Mapped[str] = mapped_column(String(32), primary_key=True)
     bundle_id: Mapped[str] = mapped_column(ForeignKey("tuning_bundles.id"), index=True)
     right: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    unreadable: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false(), nullable=False)
+    look: Mapped[str | None] = mapped_column(String(8))

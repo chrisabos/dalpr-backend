@@ -311,6 +311,8 @@ Cameras try different settings while they drive, and the server keeps what works
 - A bundle is judged once it and the best each have 150 plates found and 30 reads checked. It wins when it is at least 95%
   likely to be better, and is dropped when it is at most 10% likely, still unclear at 800 found and 150 checked, or finding
   under 75% as many plates per hour as the best.
+- Each step is counted, so a loss can be traced: found, some text read, confident enough, saved, reached the server, right.
+  The camera also sorts plates by how they looked (clear, small, dark, washed out, blurred). Cameras from 0.21.0 send this.
 - When no single step helps any more, cameras run the best settings. The *Camera tuning* tab shows all of this and has a
   pause button.
 - To add a setting, add it to `SPACE` here (or to night alone, in `SPACES`) and to `TUNABLE` in dalpr-device `device/tuning.py`.

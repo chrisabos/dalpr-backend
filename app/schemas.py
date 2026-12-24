@@ -40,6 +40,7 @@ class SightingIn(BaseModel):
     # gps_fix_age_s old at the time of the picture. Older cameras don't send these (= locked).
     gps_locked: bool = True
     gps_fix_age_s: float | None = Field(default=None, ge=0)
+    look: str | None = Field(default=None, max_length=8, description="How the plate looked (LOOKS in app/tuning.py)")
     bundle: str | None = Field(default=None, max_length=32, description="Settings it was read with (app/tuning.py)")
 
 

@@ -251,6 +251,36 @@
 
   const LIGHTS = { day: "Day", night: "Night" };
 
+  const LOOKS = { clear: "Clear", small: "Too small", dark: "Too dark", washed: "Washed out", blurred: "Blurred" };
+
+  // Where plates are lost, from the camera's first scan to a read that staff confirmed.
+  function stepsBlock(s) {
+    const head = el("h3", {}, "Where plates are lost");
+    if (!s.found) return [head, el("p", { class: "muted" }, "Nothing counted yet. This needs camera version 0.21.0 or later.")];
+    const share = (n, of) => (of ? percent(n / of) : "");
+    const wrong = s.reviewed - s.right - s.unreadable;
+    const rows = [
+      ["Found by the first scan", s.found, "", ""],
+      ["Some text read", s.text, share(s.text, s.found), "The rest: no letters or digits could be read"],
+      ["Read with enough confidence", s.read, share(s.read, s.text), "The rest: the reader was never sure enough"],
+      ["Saved on the camera", s.kept, share(s.kept, s.read), "The rest: the same plate again, or not allowed there"],
+      ["Reached the server", s.received, share(s.received, s.kept), "The rest: still waiting to upload, or turned down"],
+      ["Right, of those checked", `${s.right.toLocaleString()} of ${s.reviewed.toLocaleString()}`, share(s.right, s.reviewed),
+        s.reviewed ? `${wrong.toLocaleString()} read wrong, ${s.unreadable.toLocaleString()} that you couldn't read either` : ""],
+    ];
+    return [head,
+      el("p", { class: "muted small" }, "This round, all settings together. Plates the first scan missed aren't in here: the camera can't count what it didn't find."),
+      P.table(["Step", "Plates", "Of the step before", ""], rows.map(([name, n, pct, why]) =>
+        el("tr", {}, el("td", {}, name), el("td", {}, n.toLocaleString()), el("td", {}, pct), el("td", { class: "small muted" }, why)))),
+      el("h3", {}, "By how the plate looked"),
+      P.table(["Picture", "Found", "Read", "Right, of checked"], s.looks.filter((l) => l.found || l.reviewed).map((l) =>
+        el("tr", {}, el("td", {}, LOOKS[l.look]), el("td", {}, `${l.found.toLocaleString()} (${share(l.found, s.found) || "0%"})`),
+          el("td", {}, `${l.read.toLocaleString()} (${share(l.read, l.found) || "0%"})`),
+          el("td", {}, `${l.right.toLocaleString()} of ${l.reviewed.toLocaleString()}`)))),
+      el("p", { class: "muted small" }, "The camera sorts plates by size, contrast and sharpness, so this is a rough guide. If most are clear but not read, the reading is the weak step. If most are dark, small or blurred, it's the picture."),
+    ];
+  }
+
   function tuningCard(t) {
     const reviews = t.bundles.reduce((n, b) => n + b.needs_reviews, 0);
     const status = !t.enabled ? "Paused. Cameras run only the best settings so far."
@@ -269,7 +299,7 @@
       el("div", { class: "row" }, el("h2", {}, LIGHTS[t.light]),
         el("button", { type: "button", class: "secondary", "aria-label": `${t.enabled ? "Pause" : "Resume"} the ${t.light} test`,
                        onclick: () => switchTuning(t.light, !t.enabled) }, t.enabled ? "Pause" : "Resume")),
-      el("p", { class: "muted" }, status), now,
+      el("p", { class: "muted" }, status), now, ...stepsBlock(t.steps),
       el("h3", {}, "Best settings so far"), el("p", {}, best),
       el("h3", {}, "Tested before"), past);
   }
