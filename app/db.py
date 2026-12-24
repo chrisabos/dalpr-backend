@@ -48,6 +48,12 @@ ADDED_COLUMNS = [
     ("sightings", "gps_locked", "BOOLEAN NOT NULL DEFAULT TRUE"),
     ("sightings", "gps_fix_age_s", "FLOAT"),
     ("sightings", "bundle_id", "VARCHAR(32)"),
+    ("training_frames", "drive", "VARCHAR(32)"),
+    ("training_frames", "light", "VARCHAR(8)"),
+    ("training_frames", "gain", "FLOAT"),
+    ("training_frames", "shutter_us", "INTEGER"),
+    ("training_frames", "focus_m", "FLOAT"),
+    ("training_frames", "finds", "JSON"),
     # Bundles from before day and night were tested apart were only driven after dark.
     ("tuning_bundles", "light", "VARCHAR(8) NOT NULL DEFAULT 'night'"),
 ]

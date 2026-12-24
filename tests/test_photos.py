@@ -260,3 +260,25 @@ def test_whole_pictures_get_no_plate_area(monkeypatch):
     photos.clean(jpeg(b"car"))
     photos.clean(jpeg(b"car"), keep_plate=True)
     assert seen[0] is None and seen[1] == (120, 114, 200, 155)
+
+
+def test_whole_pictures_have_their_own_limits_and_keep_several_plates(monkeypatch):
+    import cv2
+    import numpy as np
+    img = cv2.imencode(".jpg", np.full((1296, 2304, 3), 90, np.uint8))[1].tobytes()
+    with pytest.raises(photos.PhotoError):
+        photos.clean(img)
+    seen = []
+    monkeypatch.setattr(faces, "blur_faces", lambda img, plate_box=None: (seen.append(plate_box), (img, 0))[1])
+    photos.clean(img, plates=[(0.25, 0.5, 0.5, 0.75), (0, 0, 0.1, 0.1)], max_pixels=4000 * 3000, quality=85)
+    assert seen == [[(576, 648, 1152, 972), (0, 0, 231, 130)]]
+
+
+def test_each_plate_in_a_whole_picture_stays_sharp_unless_a_face_is_on_it(monkeypatch):
+    import numpy as np
+    img = np.random.default_rng(0).integers(0, 255, (300, 600, 3), np.uint8)
+    before, plates = img.copy(), [(50, 50, 150, 100), (300, 50, 400, 100)]
+    monkeypatch.setattr(faces, "detect", lambda img: [(40, 40, 160, 110, 0.6), (310, 40, 390, 110, 0.95)])
+    faces.blur_faces(img, plates)
+    assert (img[50:100, 50:150] == before[50:100, 50:150]).all()
+    assert (img[50:100, 320:380] != before[50:100, 320:380]).any()

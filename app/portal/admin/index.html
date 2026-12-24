@@ -126,6 +126,17 @@
         <p class="muted">A zip of every labeled image, with the plates in train.csv and val.csv. About 15% of plates go to val.csv, for checking the new model, and no plate is in both.</p>
         <a class="button" href="/v1/admin/training/export" download>Download labeled images</a>
       </div>
+      <div class="card">
+        <h2>Whole photos</h2>
+        <p class="muted">Cameras with training photos turned on take one of everything they see, about once a minute while driving. They aren't plate reads, and only staff can see them.</p>
+        <p id="frames-progress" class="muted">Loading&hellip;</p>
+        <div id="frames-list" class="frames"></div>
+        <div class="actions">
+          <button id="frames-more" type="button" class="secondary" hidden>Show more</button>
+          <a id="frames-download" class="button" href="/v1/admin/training/frames/export" download hidden>Download all</a>
+        </div>
+        <p class="muted small">Kept until you delete them, with no time, place or driver. Suppressing a plate doesn't remove it from these photos, so delete any that show it.</p>
+      </div>
       <p class="muted small">These images are kept after the 21 days, until you delete them. The place, time, driver and camera's read are deleted on schedule with the sighting. Viewing, labeling and downloading are logged.</p>
     </section>
 
