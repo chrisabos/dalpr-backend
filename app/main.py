@@ -510,8 +510,8 @@ def tuning_summary(_=Depends(admin), db: Session = Depends(get_db)):
 @app.post("/v1/admin/tuning")
 def tuning_switch(body: tuning.TuningStateIn, actor=Depends(admin), db: Session = Depends(get_db)):
     """Pause or resume. While paused, cameras run only the best bundle so far."""
-    tuning.set_enabled(db, body.enabled)
-    audit.record(db, action="tuning.resumed" if body.enabled else "tuning.paused", actor=actor)
+    tuning.set_enabled(db, body.light, body.enabled)
+    audit.record(db, action="tuning.resumed" if body.enabled else "tuning.paused", actor=actor, target=body.light)
     return tuning.summary(db)
 
 

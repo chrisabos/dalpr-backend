@@ -457,7 +457,7 @@ class SelectDriver(Base):
 # ---------------------------------------------------------------- camera tuning (app/tuning.py)
 
 class TuningState(Base):
-    """One row: is tuning on, and which round is it."""
+    """One row for day and one for night (``tuning.LIGHTS``): is that test on, and which round is it."""
     __tablename__ = "tuning_state"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
@@ -468,12 +468,14 @@ class TuningBundle(Base):
     """A bundle of camera settings in one round. ``settings`` holds only what differs from the camera's defaults."""
     __tablename__ = "tuning_bundles"
     id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    # "day" or "night": the light it is tried in. Added after launch (db.ADDED_COLUMNS).
+    light: Mapped[str] = mapped_column(String(8), default="night", server_default="night", nullable=False)
     round: Mapped[int] = mapped_column(Integer, index=True)
     position: Mapped[int] = mapped_column(Integer, default=0)
     is_best: Mapped[bool] = mapped_column(Boolean, default=False)  # the best so far, which the others try to beat
     settings: Mapped[dict] = mapped_column(JSON, default=dict)
     change: Mapped[str] = mapped_column(String(128), default="")
-    # running; won, worse, no_difference, fewer_found, unsupported, stopped (trials); kept, beaten (the best)
+    # running; won, worse, no_difference, fewer_found, unsupported, stopped (trials); kept, beaten (the best); restarted
     status: Mapped[str] = mapped_column(String(16), index=True)
     # Reviews of sightings that have been purged since. The rest are in tuning_reviews.
     past_reviewed: Mapped[int] = mapped_column(Integer, default=0)

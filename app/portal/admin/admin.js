@@ -185,6 +185,7 @@
   // [name, how to show a value]
   const SETTINGS = {
     shutter_us: ["Shutter", (v) => `1/${Math.round(1e6 / v).toLocaleString()} s`],
+    night_shutter_us: ["Longest shutter in the dark", (v) => `1/${Math.round(1e6 / v).toLocaleString()} s`],
     target_luma: ["Picture brightness", String],
     lens_position: ["Sharpest at", (v) => `${Math.round(1 / v)} m`],
     ocr_pad: ["Margin around the plate", (v) => `${Math.round(v * 100)}%`],
@@ -195,7 +196,8 @@
     vote_wait_s: ["Longest wait for votes", (v) => `${v} s`],
   };
   const OUTCOMES = { won: "Better, now the best", worse: "Worse", no_difference: "No clear difference", fewer_found: "Found too few plates",
-                     unsupported: "Camera can't run it", stopped: "Stopped, another won", kept: "Stayed the best", beaten: "Beaten" };
+                     unsupported: "Camera can't run it", stopped: "Stopped, another won", kept: "Stayed the best", beaten: "Beaten",
+                     restarted: "Test started over" };
   const percent = (x) => (x == null ? "" : `${(x * 100).toFixed(1)}%`);
   const changeText = (b) => {
     if (b.is_best) return "Best so far";
@@ -208,30 +210,42 @@
     el("td", {}, b.found_per_hour == null ? "" : b.found_per_hour.toLocaleString())];
   const TUNING_COLUMNS = ["Settings", "Score", "Found", "Read", "Right, of checked", "Found per hour"];
 
-  function showTuning(s) {
-    const reviews = s.bundles.reduce((n, b) => n + b.needs_reviews, 0);
-    $("tuning-status").textContent = !s.enabled ? "Paused. Cameras run only the best settings so far."
-      : s.at_maximum ? "No single change does better any more. Cameras run the best settings."
-      : `Round ${s.round}. ` + (reviews ? `At least ${reviews} more reads to check before anything can be decided.` : "Counting until the difference is clear.");
-    $("tuning-switch").textContent = s.enabled ? "Pause" : "Resume";
-    $("tuning-switch").dataset.enabled = s.enabled ? "1" : "";
-    $("tuning-now").replaceChildren(P.table([...TUNING_COLUMNS, "Status"], s.bundles.map((b) => {
+  const LIGHTS = { day: "Day", night: "Night" };
+
+  function tuningCard(t) {
+    const reviews = t.bundles.reduce((n, b) => n + b.needs_reviews, 0);
+    const status = !t.enabled ? "Paused. Cameras run only the best settings so far."
+      : t.at_maximum ? "No single change does better any more. Cameras run the best settings."
+      : `Round ${t.round}. ` + (reviews ? `At least ${reviews} more reads to check before anything can be decided.` : "Counting until the difference is clear.");
+    const best = Object.entries({ ...t.defaults, ...t.bundles[0].settings })
+      .map(([k, v]) => { const [title, show] = SETTINGS[k] || [k, String]; return `${title}: ${show(v)}`; }).join(". ") + ".";
+    const now = P.table([...TUNING_COLUMNS, "Status"], t.bundles.map((b) => {
       const needs = [b.needs_found ? `${b.needs_found} more plates` : "", b.needs_reviews ? `${b.needs_reviews} more checks` : ""].filter(Boolean);
       return el("tr", {}, ...tuningCells(b), el("td", { class: "small" }, needs.length ? `Needs ${needs.join(", ")}`
         : b.chance_better == null ? "" : `${Math.round(b.chance_better * 100)}% likely better than the best`));
-    }), "Nothing yet."));
-    $("tuning-best").textContent = Object.entries({ ...s.defaults, ...s.bundles[0].settings })
-      .map(([k, v]) => { const [title, show] = SETTINGS[k] || [k, String]; return `${title}: ${show(v)}`; }).join(". ") + ".";
-    $("tuning-past").replaceChildren(P.table(["Round", ...TUNING_COLUMNS, "Result"], s.past.map((b) =>
-      el("tr", {}, el("td", {}, String(b.round)), ...tuningCells(b), el("td", {}, OUTCOMES[b.status] || b.status))), "Nothing tested yet."));
+    }), "Nothing yet.");
+    const past = P.table(["Round", ...TUNING_COLUMNS, "Result"], t.past.map((b) =>
+      el("tr", {}, el("td", {}, String(b.round)), ...tuningCells(b), el("td", {}, OUTCOMES[b.status] || b.status))), "Nothing tested yet.");
+    return el("div", { class: "card" },
+      el("div", { class: "row" }, el("h2", {}, LIGHTS[t.light]),
+        el("button", { type: "button", class: "secondary", "aria-label": `${t.enabled ? "Pause" : "Resume"} the ${t.light} test`,
+                       onclick: () => switchTuning(t.light, !t.enabled) }, t.enabled ? "Pause" : "Resume")),
+      el("p", { class: "muted" }, status), now,
+      el("h3", {}, "Best settings so far"), el("p", {}, best),
+      el("h3", {}, "Tested before"), past);
+  }
+
+  function showTuning(s) {
+    $("tuning-status").textContent = "";
+    $("tuning-lights").replaceChildren(...s.lights.map(tuningCard));
   }
 
   async function loadTuning() {
     try { showTuning(await api("GET", "/v1/admin/tuning")); } catch (e) { fail(e); }
   }
 
-  async function switchTuning() {
-    try { showTuning(await api("POST", "/v1/admin/tuning", { enabled: !$("tuning-switch").dataset.enabled })); } catch (e) { fail(e); }
+  async function switchTuning(light, enabled) {
+    try { showTuning(await api("POST", "/v1/admin/tuning", { light, enabled })); } catch (e) { fail(e); }
   }
 
   // ------------------------------------------------------------------ agencies
@@ -461,7 +475,6 @@
     $("training-skip").addEventListener("click", () => trainingStep(1));
     $("training-back").addEventListener("click", () => trainingStep(-1));
     $("training-delete").addEventListener("click", deleteTraining);
-    $("tuning-switch").addEventListener("click", switchTuning);
     $("tuning-review").addEventListener("click", () => showTab("training"));
     $("suppress-form").addEventListener("submit", suppress);
     $("purchase-search").addEventListener("submit", (ev) => { ev.preventDefault(); loadPurchases(ev.target.plate.value.trim()); });

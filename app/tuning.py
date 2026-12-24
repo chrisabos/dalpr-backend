@@ -15,6 +15,10 @@ clearly better becomes the best and starts the next round; trials that are clear
 no different after a lot of data, are dropped. When no single step from the best is left to try, it is a local
 maximum: cameras then simply run it.
 
+Day and night are two separate climbs, each with its own rounds, best bundle and pause button, because what helps in
+daylight can hurt in the dark. The camera tells them apart by the height of the sun, and counts nothing around
+sunrise and sunset. A camera too old to do that gets no bundles, so it can't mix them up.
+
 What is kept: counts per bundle, and per reviewed sighting whether the read was right. That last link goes when
 the sighting is purged (``fold_purged``), leaving only the totals. A training image never says which bundle it
 came from, because a bundle's dates would hint at when the picture was taken.
@@ -24,6 +28,7 @@ from __future__ import annotations
 import json
 import random
 from dataclasses import dataclass
+from typing import Literal
 
 from pydantic import BaseModel, Field
 from sqlalchemy import case, func, select
@@ -48,6 +53,13 @@ SPACE: dict[str, tuple[list, object]] = {
     "ocr_large_model": ([False, True], False),
     "ocr_pad": ([0.0, 0.05], 0.0),
 }
+# In the dark ``shutter_us`` is only where the camera starts: once its gain is at the maximum it lengthens the
+# shutter, up to ``night_shutter_us``. So that is what is tried at night.
+SPACES = {
+    "day": SPACE,
+    "night": {"night_shutter_us": ([1000, 2000, 4000], 2000), **{k: v for k, v in SPACE.items() if k != "shutter_us"}},
+}
+LIGHTS = {"day": 2, "night": 1}   # name -> id of its tuning_state row (1 was there first, from drives after dark)
 TRIALS = 3
 ROTATE_S = 180
 
@@ -76,9 +88,11 @@ class DeviceTuningIn(BaseModel):
     run_id: str = Field(min_length=8, max_length=32)
     counts: list[CountIn] = Field(default=[], max_length=200)
     unsupported: list[str] = Field(default=[], max_length=50, description="Bundles this camera's software can't run")
+    by_light: bool = Field(default=False, description="This camera runs each bundle only in its own light, day or night")
 
 
 class TuningStateIn(BaseModel):
+    light: Literal["day", "night"]
     enabled: bool
 
 
@@ -105,10 +119,10 @@ def _key(settings: dict) -> str:
     return json.dumps(settings, sort_keys=True)
 
 
-def neighbours(settings: dict) -> list[tuple[dict, str]]:
+def neighbours(settings: dict, light: str = "day") -> list[tuple[dict, str]]:
     """Every bundle one step from ``settings``: [(settings, what changed)]. Defaults are left out of a bundle."""
     out = []
-    for name, (values, default) in SPACE.items():
+    for name, (values, default) in SPACES[light].items():
         now = settings.get(name, default)
         at = values.index(now) if now in values else values.index(default)
         for i in (at - 1, at + 1):
@@ -178,7 +192,7 @@ def record_review(db: Session, sighting_id: str | None, plate: str | None) -> No
         db.add(row)
     row.right = plate == s.plate
     db.flush()
-    advance(db)
+    advance(db, db.get(TuningBundle, s.bundle_id).light)
 
 
 def fold_purged(db: Session) -> int:
@@ -225,34 +239,36 @@ def _end(b: TuningBundle, status: str) -> None:
     b.status, b.ended_at = status, utcnow()
 
 
-def _state(db: Session) -> TuningState:
+def _state(db: Session, light: str) -> TuningState:
     db.flush()
-    row = db.scalars(select(TuningState).where(TuningState.id == 1).with_for_update()).first()
+    row = db.scalars(select(TuningState).where(TuningState.id == LIGHTS[light]).with_for_update()).first()
     if row is None:
-        row = TuningState(id=1, enabled=True, round=0)
+        row = TuningState(id=LIGHTS[light], enabled=True, round=0)
         db.add(row)
         db.flush()
     return row
 
 
-def running(db: Session) -> list[TuningBundle]:
+def running(db: Session, light: str) -> list[TuningBundle]:
     """The bundles of the current round, the best first."""
-    return list(db.scalars(select(TuningBundle).where(TuningBundle.status == RUNNING)
+    return list(db.scalars(select(TuningBundle).where(TuningBundle.status == RUNNING, TuningBundle.light == light)
                            .order_by(TuningBundle.is_best.desc(), TuningBundle.position)))
 
 
-def _start_round(db: Session, state: TuningState, settings: dict, next_up: list[tuple[dict, str]]) -> None:
+def _start_round(db: Session, light: str, settings: dict, next_up: list[tuple[dict, str]]) -> None:
+    state = _state(db, light)
     state.round += 1
     rows = [(settings, "", True)] + [(s, change, False) for s, change in next_up]
     for i, (s, change, is_best) in enumerate(rows):
-        db.add(TuningBundle(id=new_id()[:12], round=state.round, position=i, is_best=is_best, settings=s, change=change,
+        db.add(TuningBundle(id=new_id()[:12], light=light, round=state.round, position=i, is_best=is_best, settings=s, change=change,
                             status=RUNNING, past_reviewed=0, past_right=0))
     db.flush()
 
 
-def _next_up(db: Session, settings: dict) -> list[tuple[dict, str]]:
-    judged = {_key(s) for s in db.scalars(select(TuningBundle.settings).where(TuningBundle.status.in_(JUDGED)))}
-    left = [n for n in neighbours(settings) if _key(n[0]) not in judged]
+def _next_up(db: Session, light: str, settings: dict) -> list[tuple[dict, str]]:
+    judged = {_key(s) for s in db.scalars(select(TuningBundle.settings).where(
+        TuningBundle.status.in_(JUDGED), TuningBundle.light == light))}
+    left = [n for n in neighbours(settings, light) if _key(n[0]) not in judged]
     # One step per setting first, so a round doesn't spend all its trials on one setting.
     first, rest, names = [], [], set()
     for n in left:
@@ -262,14 +278,22 @@ def _next_up(db: Session, settings: dict) -> list[tuple[dict, str]]:
     return (first + rest)[:TRIALS]
 
 
-def advance(db: Session) -> None:
+def advance(db: Session, light: str) -> None:
     """Judge the running trials, and start the next round when this one is settled."""
-    state = _state(db)
-    now = running(db)
+    state = _state(db, light)
+    now = running(db, light)
     if not now:
-        _start_round(db, state, {}, _next_up(db, {}))
+        _start_round(db, light, {}, _next_up(db, light, {}))
         return
     best, trials = now[0], now[1:]
+    space = SPACES[light]
+    if any(set(b.settings) - set(space) for b in now):  # trying something that is no longer tried in this light
+        for b in now:
+            _end(b, "restarted")
+        db.flush()
+        settings = {k: v for k, v in best.settings.items() if k in space}
+        _start_round(db, light, settings, _next_up(db, light, settings))
+        return
     if state.enabled and trials:
         t = tallies(db, now)
         verdicts = {b.id: judge(t[best.id], t[b.id]) for b in trials}
@@ -281,28 +305,32 @@ def advance(db: Session) -> None:
                 _end(b, "won" if b is winner else "stopped" if verdict in (None, "won") else verdict)
             _end(best, "beaten")
             db.flush()
-            _start_round(db, state, winner.settings, _next_up(db, winner.settings))
+            _start_round(db, light, winner.settings, _next_up(db, light, winner.settings))
             return
         for b in trials:
             if verdicts[b.id]:
                 _end(b, verdicts[b.id])
         db.flush()
     if state.enabled and not any(b.status == RUNNING for b in trials):
-        next_up = _next_up(db, best.settings)
+        next_up = _next_up(db, light, best.settings)
         if next_up:  # else: a local maximum, and the best simply keeps running
             _end(best, "kept")
-            _start_round(db, state, best.settings, next_up)
+            _start_round(db, light, best.settings, next_up)
 
 
 # ---------------------------------------------------------------- views
 
-def plan(db: Session) -> dict:
-    """What a camera should run: the bundles to rotate through, or only the best while tuning is paused."""
-    advance(db)
-    now = running(db)
-    if not _state(db).enabled:
-        now = now[:1]
-    return {"rotate_s": ROTATE_S, "bundles": [{"id": b.id, "settings": b.settings} for b in now]}
+def plan(db: Session, by_light: bool) -> dict:
+    """What a camera should run: the bundles to rotate through in each light, or only the best of a light whose
+    test is paused. Nothing for a camera that doesn't tell day from night: it keeps its own settings."""
+    out = []
+    for light in LIGHTS if by_light else ():
+        advance(db, light)
+        now = running(db, light)
+        if not _state(db, light).enabled:
+            now = now[:1]
+        out += [{"id": b.id, "light": light, "settings": b.settings} for b in now]
+    return {"rotate_s": ROTATE_S, "bundles": out}
 
 
 def _view(b: TuningBundle, t: Tally) -> dict:
@@ -314,10 +342,14 @@ def _view(b: TuningBundle, t: Tally) -> dict:
 
 
 def summary(db: Session) -> dict:
-    """For the operator console: the current round, what is still needed, and past rounds."""
-    advance(db)
-    state, now = _state(db), running(db)
-    past = list(db.scalars(select(TuningBundle).where(TuningBundle.status != RUNNING)
+    """For the operator console, for day and for night: the current round, what is still needed, and past rounds."""
+    return {"lights": [_summary(db, light) for light in LIGHTS]}
+
+
+def _summary(db: Session, light: str) -> dict:
+    advance(db, light)
+    state, now = _state(db, light), running(db, light)
+    past = list(db.scalars(select(TuningBundle).where(TuningBundle.status != RUNNING, TuningBundle.light == light)
                            .order_by(TuningBundle.round.desc(), TuningBundle.position).limit(60)))
     t = tallies(db, now + past)
     bundles = []
@@ -328,11 +360,11 @@ def summary(db: Session) -> dict:
         if not b.is_best and not (v["needs_found"] or v["needs_reviews"] or now[0].id == b.id):
             v["chance_better"] = round(chance_better(t[now[0].id], t[b.id]), 2)
         bundles.append(v)
-    return {"enabled": state.enabled, "round": state.round, "at_maximum": len(now) == 1 and state.enabled,
-            "defaults": {k: d for k, (_, d) in SPACE.items()}, "bundles": bundles,
+    return {"light": light, "defaults": {k: d for k, (_, d) in SPACES[light].items()}, "enabled": state.enabled, "round": state.round,
+            "at_maximum": len(now) == 1 and state.enabled, "bundles": bundles,
             "past": [_view(b, t[b.id]) for b in past]}
 
 
-def set_enabled(db: Session, enabled: bool) -> None:
-    _state(db).enabled = enabled
+def set_enabled(db: Session, light: str, enabled: bool) -> None:
+    _state(db, light).enabled = enabled
     db.flush()
