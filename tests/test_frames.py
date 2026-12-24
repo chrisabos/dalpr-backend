@@ -47,6 +47,8 @@ def test_frame_is_kept_whole_and_is_not_a_plate_read(client, Session, training_d
     img = client.get(r["items"][0]["image_url"], headers=ADMIN)
     assert cv2.imdecode(np.frombuffer(img.content, np.uint8), 1).shape == (2592, 4608, 3)
     assert "no-store" in img.headers["cache-control"]
+    small = client.get(r["items"][0]["image_url"], params={"small": True}, headers=ADMIN)
+    assert cv2.imdecode(np.frombuffer(small.content, np.uint8), 1).shape == (324, 576, 3)
     with Session() as db:
         assert db.scalars(select(Sighting)).all() == []
     assert client.get("/v1/admin/training", headers=ADMIN).json()["total"] == 0  # not in the plate labeling queue

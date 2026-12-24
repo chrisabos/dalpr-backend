@@ -156,6 +156,14 @@ def read(frame_id: str) -> bytes | None:
         return None
 
 
+def preview(data: bytes) -> bytes:
+    import cv2
+    import numpy as np
+
+    img = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_REDUCED_COLOR_8)
+    return data if img is None else cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 80])[1].tobytes()
+
+
 def delete(db: Session, row: TrainingFrame) -> None:
     """The only way a frame is deleted, so anything that hangs on a frame can be removed here too."""
     _path(row.id).unlink(missing_ok=True)

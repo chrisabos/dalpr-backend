@@ -549,13 +549,14 @@ def export_training_frames(actor=Depends(admin), db: Session = Depends(get_db)):
 
 
 @app.get("/v1/admin/training/frames/{frame_id}/image")
-def training_frame_image(frame_id: str, actor=Depends(admin), db: Session = Depends(get_db)):
+def training_frame_image(frame_id: str, small: bool = False, actor=Depends(admin), db: Session = Depends(get_db)):
+    """The full-size photo, or with ``small`` a preview an eighth as wide."""
     data = frames.read(_training_frame(db, frame_id).id)
     if data is None:
         raise HTTPException(404, "the photo file is missing")
     audit.record(db, action="training.frame_viewed", actor=actor, target=frame_id)
     db.commit()
-    return _jpeg(data)
+    return _jpeg(frames.preview(data) if small else data)
 
 
 @app.delete("/v1/admin/training/frames/{frame_id}")

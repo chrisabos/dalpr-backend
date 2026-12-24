@@ -127,12 +127,12 @@
       $("frames-more").hidden = r.items.length < size;
       if (r.items.length) framesAfter = r.items[r.items.length - 1].id;
       for (const item of r.items) {
-        const url = URL.createObjectURL(await api("GET", item.image_url));
+        const url = URL.createObjectURL(await api("GET", `${item.image_url}?small=true`));
         frameUrls.push(url);
         const found = item.finds && item.finds.boxes.length;
         const about = [item.light, item.finds ? `camera found ${found} plate${found === 1 ? "" : "s"}` : ""].filter(Boolean).join(", ");
         const card = el("figure", {},
-          el("a", { href: url, target: "_blank", rel: "noopener" }, el("img", { class: "photo", src: url, alt: "Whole photo from a camera" })),
+          el("a", { href: item.image_url, target: "_blank", rel: "noopener" }, el("img", { class: "photo", src: url, alt: "Whole photo from a camera" })),
           el("figcaption", { class: "muted small" }, about),
           P.action("Delete", async () => {
             if (!window.confirm("Delete this photo? It can't be brought back.")) return;
