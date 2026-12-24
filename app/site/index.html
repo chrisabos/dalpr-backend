@@ -66,7 +66,8 @@
           <p>Drivers put a camera on their dashboard. It reads license plates as they drive.</p></li>
         <li><svg class="icon" aria-hidden="true" viewBox="2 2 72 50"><rect x="4" y="8" width="68" height="38" rx="5" class="in art-line" stroke-width="3"/><rect x="13" y="19" width="50" height="16" fill="#ffe600"/><path d="M17 27 H59" stroke="#111" stroke-width="6" stroke-dasharray="6 3"/></svg>
           <h3>Sightings are uploaded</h3>
-          <p>Each sighting is a plate, a time and a location, with a photo for review. Sightings are kept for a
+          <p>Each sighting is a plate, a time and a location, with a photo of the car and one of the
+            whole view. Sightings are kept for a
             limited time and then deleted automatically.</p></li>
         <li><svg class="icon" aria-hidden="true" viewBox="2 2 72 50"><rect x="8" y="4" width="60" height="38" rx="4" class="art"/><rect x="14" y="10" width="48" height="26" class="in"/><rect x="19" y="15" width="24" height="6" fill="#ffe600"/><rect x="19" y="26" width="36" height="4" class="art"/><rect x="2" y="45" width="72" height="6" rx="2" class="art"/></svg>
           <h3>Agencies search and get alerts</h3>
@@ -159,9 +160,11 @@
           built to show if past entries are altered.</p></div>
         <div><h3>Short retention</h3><p>Sightings are deleted automatically after a set period. A plate lookup
           returns only the latest sighting, not a history of where a car has been. We keep some
-          plate photos longer to improve plate reading, without the place, time or driver.</p></div>
-        <div><h3>Faces blurred twice</h3><p>The camera blurs faces before saving a photo, and the server checks and
-          blurs again before storing it.</p></div>
+          plate photos longer to improve plate reading, without the place, time or driver. Some test cameras
+          also send a photo of the whole view about once a minute, used only for that and kept the same way.</p></div>
+        <div><h3>Faces and other plates blurred</h3><p>The camera blurs the faces it finds, and our server checks
+          again. In a photo of the whole view, only the plate that was searched for is left readable. Blurring is
+          automatic and can miss some.</p></div>
         <div><h3>State rules built in</h3><p>Cameras stop uploading in states where collection isn't allowed, and
           plates can be suppressed on request.</p></div>
         <div><h3>A reason every time</h3><p>Every lookup and hotlist entry needs a reason and a case number.</p></div>

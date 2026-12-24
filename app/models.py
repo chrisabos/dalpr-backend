@@ -140,6 +140,23 @@ class TrainingImage(Base):
     deleted: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
 
 
+class TrainingFrame(Base):
+    """A whole camera frame kept to train plate finding and reading (app/frames.py). Nothing here says when,
+    where or by whom it was taken."""
+    __tablename__ = "training_frames"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    # Random, the same for all frames of one camera start: they look alike, so they belong on the same side of a
+    # train/check split.
+    drive: Mapped[str | None] = mapped_column(String(32))
+    light: Mapped[str | None] = mapped_column(String(8))    # "day" or "night"; None around sunrise and sunset
+    gain: Mapped[float | None] = mapped_column(Float)
+    shutter_us: Mapped[int | None] = mapped_column(Integer)
+    focus_m: Mapped[float | None] = mapped_column(Float)
+    # What the camera's plate finder saw in this picture, for counting the plates it misses. None: it wasn't run.
+    # {"model": str, "boxes": [{"box": [x1, y1, x2, y2] as fractions, "conf": float, "view": str}]}
+    finds: Mapped[dict | None] = mapped_column(JSON(none_as_null=True))
+
+
 class SuppressedPlate(Base):
     """Plates that are never sold: e.g. protected persons, opt-outs, court orders."""
     __tablename__ = "suppressed_plates"

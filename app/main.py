@@ -7,19 +7,19 @@ from pathlib import Path
 
 from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from starlette.background import BackgroundTask
 
-from . import audit, photos, scenes, services, taskings, training, tuning
+from . import audit, frames, photos, scenes, services, taskings, training, tuning
 from .auth import get_db, get_session_factory, hash_key, new_api_key, require_role
 from .db import init_db, utcnow
 from .models import (
     AuditLog, BuyerProfile, BuyerStatus, LedgerEntry, Purchase, Role, Sighting, SightingStatus, SuppressedPlate,
-    TrainingImage, User,
+    TrainingFrame, TrainingImage, User,
 )
 from .schemas import (
     TrainingLabelIn,
@@ -219,6 +219,28 @@ async def upload_scene(sighting_id: str, request: Request, user=Depends(contribu
     body = await _jpeg_body(request, settings.scene_max_bytes)
     return await run_in_threadpool(services.upload_scene, db, user, sighting_id, body,
                                    photos.parse_plate_box(request.headers.get("x-plate-box")))
+
+
+@app.post("/v1/training/frames")
+async def upload_training_frame(request: Request, user=Depends(contributor), db: Session = Depends(get_db)):
+    """A whole camera frame for training only (app/frames.py), as a raw JPEG body. Never a plate read.
+    X-Upload-Key: a random UUID, the same on a retry. X-Captured-In: the state, for its rules; not stored.
+    X-Frame-Info: JSON, all optional: drive, light, gain, shutter_us, focus_m, finds (see TrainingFrame)."""
+    from .config import settings
+    if request.headers.get("content-type", "").split(";")[0].strip() != "image/jpeg":
+        raise HTTPException(415, "send the photo as image/jpeg")
+    body = bytearray()
+    async for chunk in request.stream():
+        body += chunk
+        if len(body) > settings.training_frame_max_bytes:
+            raise HTTPException(413, f"photo larger than {settings.training_frame_max_bytes} bytes")
+    try:
+        return await run_in_threadpool(frames.store, db, getattr(user, "device", None),
+                                       request.headers.get("x-upload-key", ""),
+                                       request.headers.get("x-captured-in", "").upper(), bytes(body),
+                                       request.headers.get("x-frame-info", ""))
+    except photos.PhotoError as e:
+        raise HTTPException(e.status, e.message)
 
 
 def _note_upload(device, kept) -> None:
@@ -542,6 +564,50 @@ def export_training(actor=Depends(admin), db: Session = Depends(get_db)):
         raise
     return FileResponse(f.name, media_type="application/zip", filename="plate-training-images.zip",
                         headers={"Cache-Control": "private, no-store"}, background=BackgroundTask(os.unlink, f.name))
+
+
+# Whole frames (app/frames.py)
+
+def _training_frame(db: Session, frame_id: str) -> TrainingFrame:
+    row = db.get(TrainingFrame, frame_id)
+    if row is None:
+        raise HTTPException(404, "training photo not found")
+    return row
+
+
+@app.get("/v1/admin/training/frames")
+def training_frames(limit: int = 24, after: str | None = None, actor=Depends(admin), db: Session = Depends(get_db)):
+    items = frames.listing(db, limit, after)
+    audit.record(db, action="training.frames_listed", actor=actor, detail={"count": len(items)})
+    return {**frames.summary(db), "items": items}
+
+
+@app.get("/v1/admin/training/frames/export")
+def export_training_frames(actor=Depends(admin), db: Session = Depends(get_db)):
+    """Every photo and what is known about it (frames.jsonl), as a zip."""
+    rows = [frames.describe(r) for r in db.scalars(select(TrainingFrame).order_by(TrainingFrame.id))]
+    audit.record(db, action="training.frames_exported", actor=actor, detail={"images": len(rows)})
+    db.commit()
+    return StreamingResponse(frames.export_zip(rows), media_type="application/zip", headers={
+        "Content-Disposition": 'attachment; filename="training-photos.zip"', "Cache-Control": "private, no-store"})
+
+
+@app.get("/v1/admin/training/frames/{frame_id}/image")
+def training_frame_image(frame_id: str, small: bool = False, actor=Depends(admin), db: Session = Depends(get_db)):
+    """The full-size photo, or with ``small`` a preview an eighth as wide."""
+    data = frames.read(_training_frame(db, frame_id).id)
+    if data is None:
+        raise HTTPException(404, "the photo file is missing")
+    audit.record(db, action="training.frame_viewed", actor=actor, target=frame_id)
+    db.commit()
+    return _jpeg(frames.preview(data) if small else data)
+
+
+@app.delete("/v1/admin/training/frames/{frame_id}")
+def delete_training_frame(frame_id: str, actor=Depends(admin), db: Session = Depends(get_db)):
+    frames.delete(db, _training_frame(db, frame_id))
+    audit.record(db, action="training.frame_deleted", actor=actor, target=frame_id)
+    return {"result": "deleted"}
 
 
 # ---------------------------------------------------------------- camera tuning (app/tuning.py)
