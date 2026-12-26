@@ -53,11 +53,12 @@ window.Portal = (() => {
       el("img", { src: url, alt: `Full photo from the camera that read ${plate}` }));
     if (box) {
       const mark = el("span", { class: "scene-mark" });
-      const pad = (box[2] - box[0]) * 0.15;
-      mark.style.left = `${(box[0] - pad) * 100}%`;
-      mark.style.width = `${(box[2] - box[0] + 2 * pad) * 100}%`;
-      mark.style.top = `${(box[1] - pad) * 100}%`;
-      mark.style.height = `${(box[3] - box[1] + 2 * pad) * 100}%`;
+      // Centered on the plate, never smaller than a clear ring around it: a distant plate can be a few pixels
+      // wide on screen, and the border must not cover it.
+      mark.style.left = `${(box[0] + box[2]) * 50}%`;
+      mark.style.top = `${(box[1] + box[3]) * 50}%`;
+      mark.style.width = `max(${(box[2] - box[0]) * 130}%, 28px)`;
+      mark.style.height = `max(${(box[3] - box[1]) * 150}%, 20px)`;
       frame.append(mark);
     }
     return frame;
