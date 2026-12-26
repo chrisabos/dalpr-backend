@@ -1,4 +1,4 @@
-// Operator console: scan heat map, latest plates, reads to check, training images, verify agencies, review flagged sightings, suppress plates, refunds, drivers,
+// Operator console: scan heat map, latest plates, checking plates and labeling training images, verify agencies, review flagged sightings, suppress plates, refunds, drivers,
 // finance, the audit log and portal accounts. Screens over the existing /v1/admin API.
 "use strict";
 
@@ -12,7 +12,7 @@
 
   function onTab(name) {
     while (objectUrls.length) URL.revokeObjectURL(objectUrls.pop());
-    const load = { home: loadHome, map: loadMap, recent: loadRecent, checks: loadChecks, training: startTraining, tuning: loadTuning, agencies: loadAgencies, flagged: loadFlagged, suppress: loadSuppressed,
+    const load = { home: loadHome, map: loadMap, recent: loadRecent, training: startTraining, tuning: loadTuning, agencies: loadAgencies, flagged: loadFlagged, suppress: loadSuppressed,
                    purchases: () => loadPurchases(""), drivers: loadDrivers, finance: loadFinance, audit: () => loadAudit({}),
                    accounts: loadAccounts, account: () => P.accountPanel($("tab-account")) }[name];
     if (load) load();
@@ -27,7 +27,7 @@
       $("home-stats").replaceChildren(
         stat(o.buyers_pending, "Agencies waiting", "agencies", o.buyers_pending > 0),
         stat(o.flagged_sightings, "Flagged sightings", "flagged", o.flagged_sightings > 0),
-        stat(o.sightings_to_check, "Reads to check", "checks", o.sightings_to_check > 0),
+        stat(o.sightings_to_check, "Reads to check", "training", o.sightings_to_check > 0),
         stat(o.sightings_24h, "Sightings, last 24 h", "recent"), stat(o.purchases_24h, "Lookups, last 24 h", "purchases"),
         stat(o.drivers, "Drivers", "drivers"), stat(o.devices_seen_24h, "Cameras seen, last 24 h"),
         stat(o.active_taskings, "Active hotlist entries"));
@@ -91,7 +91,7 @@
             el("td", { class: "small" }, s.driver_email || s.contributor_id),
             el("td", { class: `status-${s.status}` }, label(s.status), s.reason ? el("div", { class: "muted small" }, label(s.reason)) : null,
               s.needs_check ? el("div", { class: "warn small" }, "Needs a check") : null,
-              s.needs_check && s.typed_plate ? el("div", { class: "muted small" }, `You typed ${s.typed_plate}`) : null),
+              s.typed_plate && s.typed_plate !== s.plate ? el("div", { class: "muted small" }, `You typed ${s.typed_plate}`) : null),
             photoCell,
             el("td", { class: "row-actions" }, s.status !== "accepted" || s.needs_check ? review(true) : null, s.status !== "rejected" ? review(false) : null));
         }), empty);
@@ -104,17 +104,31 @@
     } catch (e) { fail(e); }
   }
 
-  // Reads the camera wasn't sure enough of. Each one checked makes room for the next.
+  // Reads the camera wasn't sure enough of: how many are left, and the ones with no image to label.
   async function loadChecks() {
     try {
       const r = await api("GET", "/v1/admin/sightings/to-check?limit=10");
       $("checks-summary").textContent = r.total
-        ? `${r.total.toLocaleString()} to check${r.total > r.sightings.length ? `, the newest ${r.sightings.length} shown` : ""}. The camera was less than ${Math.round(r.below * 100)}% sure of these.` : "";
-      $("checks-body").replaceChildren(sightingsTable(r.sightings, loadChecks, `Nothing to check. Reads under ${Math.round(r.below * 100)}% confidence show up here.`));
+        ? `${r.total.toLocaleString()} read${r.total === 1 ? "" : "s"} under ${Math.round(r.below * 100)}% confidence still to check.`
+        : `Every read under ${Math.round(r.below * 100)}% confidence has been checked.`;
+      $("checks-misread").hidden = !r.misread;
+      $("checks-misread-text").textContent = r.misread === 1 ? "You typed a different plate for 1 read that police can still find."
+        : `You typed a different plate for ${r.misread.toLocaleString()} reads that police can still find.`;
+      $("checks-other").hidden = !r.without_image;
+      $("checks-other-count").textContent = r.without_image > r.sightings.length ? `The newest ${r.sightings.length} of ${r.without_image.toLocaleString()}.` : "";
+      $("checks-body").replaceChildren(sightingsTable(r.sightings, loadChecks, ""));
     } catch (e) { fail(e); }
   }
 
-  // ------------------------------------------------------------------ training images
+  async function rejectMisread() {
+    if (!window.confirm("Reject every read you typed a different plate for? They won't be sold or paid.")) return;
+    try {
+      const r = await api("POST", "/v1/admin/sightings/reject-misread");
+      notify(`${r.rejected.toLocaleString()} read${r.rejected === 1 ? "" : "s"} rejected.`); loadChecks();
+    } catch (e) { fail(e); }
+  }
+
+  // ------------------------------------------------------------------ check plates and label training images
 
   const training = { items: [], at: -1, done: false, busy: false };
 
@@ -130,7 +144,7 @@
 
   async function startTraining() {
     Object.assign(training, { items: [], at: -1, done: $("training-filter").value === "done", busy: false });
-    await Promise.all([trainingStep(1), loadFrames(false), window.MarkPlates.start()]);
+    await Promise.all([trainingStep(1), loadChecks(), loadFrames(false), window.MarkPlates.start()]);
   }
 
   // Whole photos from cameras (training only, never plate reads), a page at a time.
@@ -194,8 +208,9 @@
     const f = $("training-form"), img = $("training-photo"), canvas = $("training-zoom");
     f.plate.value = item.plate || item.guess || "";
     f.region.value = item.plate ? item.plate_region || "" : /^[A-Za-z]{2}$/.test(item.guess_region || "") ? item.guess_region : "";
-    $("training-guess").textContent = item.plate ? "Already labeled. Saving replaces the label."
-      : item.guess ? `The camera read ${item.guess}${item.guess_confidence == null ? "" : ` (${Math.round(item.guess_confidence * 100)}% sure)`}. Check every letter against the image.`
+    $("training-check").hidden = !item.needs_check;
+    $("training-guess").textContent = item.plate ? `Already labeled${item.guess ? `. The camera read ${item.guess}` : ""}. Saving replaces the label.`
+      : item.guess ? `The camera read ${item.guess}${item.guess_confidence == null ? "" : ` (${Math.round(item.guess_confidence * 100)}% sure)`}. Check every letter against the image. If you change it, the camera's read is rejected.`
       : "The camera's read was deleted with its sighting, so type the plate from the image.";
     $("training-back").disabled = training.at === 0;
     canvas.getContext("2d").clearRect(0, 0, canvas.width, canvas.height);
@@ -221,7 +236,11 @@
       if (r.result === "deleted_suppressed") {
         training.items.splice(training.at--, 1);
         notify("That plate is suppressed, so its image was deleted.");
-      } else { Object.assign(item, r); notify(""); }
+      } else {
+        Object.assign(item, r, { needs_check: false });
+        notify(r.read === "rejected" ? `Saved as ${r.plate}. The camera's read, ${item.guess}, was rejected. Press Back if you mistyped.` : "");
+      }
+      loadChecks();
       return true;
     });
   }
@@ -229,9 +248,22 @@
   function deleteTraining() {
     trainingStep(1, async () => {
       const item = training.items[training.at];
-      if (!window.confirm("Delete this image for good?")) return false;
+      if (!window.confirm(item.guess ? `Delete this image for good? The camera's read, ${item.guess}, stays as it is.` : "Delete this image for good?")) return false;
       await api("DELETE", `/v1/admin/training/images/${item.id}`);
+      loadChecks();
       training.items.splice(training.at--, 1);
+      return true;
+    });
+  }
+
+  function notAPlate() {
+    trainingStep(1, async () => {
+      const item = training.items[training.at];
+      if (!window.confirm(item.guess ? `Not a license plate? The camera's read, ${item.guess}, is rejected and this image is deleted.`
+        : "Not a license plate? This image is deleted.")) return false;
+      await api("POST", `/v1/admin/training/images/${item.id}/not-a-plate`);
+      training.items.splice(training.at--, 1);
+      notify(""); loadChecks();
       return true;
     });
   }
@@ -565,6 +597,8 @@
     $("training-skip").addEventListener("click", () => trainingStep(1));
     $("training-back").addEventListener("click", () => trainingStep(-1));
     $("training-delete").addEventListener("click", deleteTraining);
+    $("training-notplate").addEventListener("click", notAPlate);
+    $("checks-reject").addEventListener("click", rejectMisread);
     $("tuning-review").addEventListener("click", () => showTab("training"));
     $("frames-more").addEventListener("click", () => loadFrames(true));
     $("suppress-form").addEventListener("submit", suppress);

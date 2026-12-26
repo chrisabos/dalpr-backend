@@ -166,7 +166,9 @@ use Stripe PaymentIntents for buyers and Stripe Connect Express + Transfers for 
 | admin | `POST /v1/admin/suppressions` | never sell a plate (protective orders, opt-outs) |
 | admin | `/v1/admin/sightings/flagged`, `…/review`, `…/{id}/photo`, `…/{id}/scene` | fraud review queue, with the photos |
 | admin | `GET /v1/admin/training`, `/v1/admin/training/images?labeled=`, `…/images/{id}/image` | training images: counts, the labeling queue, one image (audited) |
-| admin | `POST /v1/admin/training/images/{id}/label`, `DELETE …/images/{id}` | type an image's correct plate, or delete the image |
+| admin | `POST /v1/admin/training/images/{id}/label`, `DELETE …/images/{id}` | type an image's correct plate (this also confirms or rejects the camera's read), or delete the image |
+| admin | `POST /v1/admin/training/images/{id}/not-a-plate` | the camera read something that isn't a plate: reject the read, delete the image |
+| admin | `GET /v1/admin/sightings/to-check`, `POST /v1/admin/sightings/reject-misread` | how many reads wait for a check, and those with no image to label; reject reads labeled with another plate earlier |
 | contributor | `POST /v1/training/frames` | raw `image/jpeg` whole frame ≤ 4.8 MB for training only, from a paired camera (`X-Upload-Key`, `X-Captured-In`, `X-Frame-Info`) |
 | admin | `/v1/admin/training/frames`, `…/{id}/image`, `…/export`, `DELETE …/{id}` | whole training photos: list, view, download all, delete (audited) |
 | admin | `GET /v1/admin/training/marks?after=&marked=`, `PUT /v1/admin/training/frames/{id}/plates` | marking plates in whole photos: progress, the camera's found/missed totals and the next photo; save its boxes (audited) |
@@ -292,8 +294,9 @@ once). Codes last 15 minutes. Cameras should send `X-Device-Version` with their 
 ### Operator console
 
 Overview counts; agency verification queue (verify with a note on how you checked, reject, suspend, invite the
-agency's first administrator); flagged sightings with photos (accept or reject); training images to label with the correct plate and
-download; suppressed plates; lookups search
+agency's first administrator); flagged sightings with photos (accept or reject); *Check plates*, where typing the plate in an
+image both labels it for training and settles the camera's read (the same plate confirms it, another rejects it; reads under
+`CHECK_BELOW_CONFIDENCE`, 0.95, are marked until then; *Not a license plate* rejects the read and deletes the image); labeled images to download; suppressed plates; lookups search
 and refunds; drivers with cameras, balances and last-seen; finance totals and ledger check; the audit log with a
 chain check; and portal accounts (add staff, turn off, reset sign-in).
 
@@ -306,7 +309,7 @@ Cameras try different settings while they drive, and the server keeps what works
   by the height of the sun and counts nothing around sunrise and sunset. Cameras before 0.17.0 can't, so they get no bundles.
 - A round has the best settings so far and up to three others, each one step away in one setting. Cameras fetch
   them when they start with internet, switch between them every 3 minutes, and report counts only.
-- Staff check reads in the *Training images* tab. Reads from the current round come first. Typing the same plate the
+- Staff check reads in the *Check plates* tab. Reads from the current round come first. Typing the same plate the
   camera read counts as right. Typing another plate, or deleting an image nobody can read, counts as not right.
 - A bundle is judged once it and the best each have 150 plates found and 30 reads checked. It wins when it is at least 95%
   likely to be better, and is dropped when it is at most 10% likely, still unclear at 800 found and 150 checked, or finding
@@ -319,7 +322,7 @@ Cameras try different settings while they drive, and the server keeps what works
 
 ### Marking plates
 
-In *Training images*, *Mark plates*, staff draw a box around every plate in a whole training photo and flag those too
+In *Check plates*, *Mark plates*, staff draw a box around every plate in a whole training photo and flag those too
 small or blurred to read (`app/marks.py`). A photo with no plates is saved as such. The boxes the camera's own finder made
 are shown only after a photo is saved, so they can't steer the person marking. Comparing the two gives the plates the first scan
 missed, which the camera tuning score can't see. The download trains the plate finder (dalpr-device `trainer/README.md`): about a
