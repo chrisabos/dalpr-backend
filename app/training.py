@@ -29,7 +29,7 @@ from pathlib import Path
 from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
-from . import jurisdiction, photos
+from . import checks, jurisdiction, photos
 from .config import settings
 from .models import Sighting, SuppressedPlate, TrainingImage, TuningBundle, new_id
 
@@ -154,21 +154,23 @@ def summary(db: Session) -> dict:
 
 
 def listing(db: Session, labeled: bool, limit: int, after: str | None = None) -> list[dict]:
-    """Images to label (first those read with settings being compared now, see app/tuning.py, then those that
-    still have the camera's guess), or ones already labeled (by id; ``after`` is the last id of the page before)."""
-    q = (select(TrainingImage, Sighting.plate, Sighting.plate_region, Sighting.confidence)
+    """Images to label (first those read with settings being compared now, see app/tuning.py, then reads
+    marked for a check, then those that still have the camera's guess), or ones already labeled (by id; ``after`` is the last id of the page before)."""
+    marked = case((checks.needed(), 1), else_=0)
+    q = (select(TrainingImage, Sighting.plate, Sighting.plate_region, Sighting.confidence, marked)
          .join(Sighting, Sighting.id == TrainingImage.sighting_id, isouter=True)
          .where(~TrainingImage.deleted).limit(min(max(limit, 1), 200)))
     if labeled:
         q = q.where(TrainingImage.plate.is_not(None), TrainingImage.id > (after or "")).order_by(TrainingImage.id)
     else:
-        # Ids are random, so within the first group no bundle is favored.
+        # Ids are random, so within the first group no bundle is favored. Unsure reads don't come first there either:
+        # that would make every bundle look worse than it is until the rest are checked too.
         compared = Sighting.bundle_id.in_(select(TuningBundle.id).where(TuningBundle.status == "running"))
         q = q.where(TrainingImage.plate.is_(None)).order_by(
-            case((compared, 0), else_=1), TrainingImage.sighting_id.is_(None), TrainingImage.id)
+            case((compared, 0), else_=1), case((compared, 0), else_=-marked), TrainingImage.sighting_id.is_(None), TrainingImage.id)
     return [{"id": t.id, "plate": t.plate, "plate_region": t.plate_region, "guess": guess,
-             "guess_region": region, "guess_confidence": conf,
-             "image_url": f"/v1/admin/training/images/{t.id}/image"} for t, guess, region, conf in db.execute(q)]
+             "guess_region": region, "guess_confidence": conf, "needs_check": bool(needs),
+             "image_url": f"/v1/admin/training/images/{t.id}/image"} for t, guess, region, conf, needs in db.execute(q)]
 
 
 def split_for(plate: str) -> str:

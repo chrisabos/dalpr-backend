@@ -730,7 +730,7 @@ def admin_overview(_=Depends(admin), db: Session = Depends(get_db)):
     return {
         "buyers_pending": count(select(func.count()).select_from(BuyerProfile).where(BuyerProfile.status == BuyerStatus.pending)),
         "flagged_sightings": count(select(func.count()).select_from(Sighting).where(Sighting.status == SightingStatus.flagged)),
-        "sightings_to_check": checks.count(db),
+        "sightings_to_check": checks.count(db, checks.needed()),
         "sightings_24h": count(select(func.count()).select_from(Sighting).where(Sighting.created_at >= day)),
         "purchases_24h": count(select(func.count()).select_from(Purchase).where(Purchase.created_at >= day)),
         "drivers": count(select(func.count()).select_from(User).where(User.role == Role.contributor)),
@@ -901,13 +901,17 @@ def _audit_listed(db: Session, action: str, actor, out: list[dict]) -> None:
 
 @router.get("/v1/admin/sightings/to-check")
 def admin_sightings_to_check(limit: int = 10, actor=Depends(admin), db: Session = Depends(get_db)):
-    """Reads the camera was less than sure of that nobody has checked yet, newest first (app/checks.py)."""
+    """How many reads wait for a check, and those that have no training image to label, newest first (app/checks.py).
+    ``misread``: accepted reads whose image was already labeled with another plate."""
     rows = db.execute(select(Sighting, User.email).join(User, User.id == Sighting.contributor_id, isouter=True)
-                      .where(checks.needed()).order_by(Sighting.created_at.desc(), Sighting.id.desc())
+                      .where(checks.without_image()).order_by(Sighting.created_at.desc(), Sighting.id.desc())
                       .limit(min(max(limit, 1), 50))).all()
     out = _sighting_rows(db, rows)
-    _audit_listed(db, "sightings.to_check_viewed", actor, out)
-    return {"total": checks.count(db), "below": settings.check_below_confidence, "sightings": out}
+    if out:  # the screen asks after every plate it saves, mostly for the counts
+        _audit_listed(db, "sightings.to_check_viewed", actor, out)
+    return {"total": checks.count(db, checks.needed()), "below": settings.check_below_confidence,
+            "without_image": checks.count(db, checks.without_image()), "misread": checks.count(db, checks.misread()),
+            "sightings": out}
 
 
 @router.post("/v1/admin/buyers/{user_id}/invite", status_code=201)

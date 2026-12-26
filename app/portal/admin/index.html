@@ -30,8 +30,7 @@
       <button type="button" data-tab="home" class="active">Overview</button>
       <button type="button" data-tab="map">Scan map</button>
       <button type="button" data-tab="recent">Latest plates</button>
-      <button type="button" data-tab="checks">Reads to check</button>
-      <button type="button" data-tab="training">Training images</button>
+      <button type="button" data-tab="training">Check plates</button>
       <button type="button" data-tab="tuning">Camera tuning</button>
       <button type="button" data-tab="agencies">Agencies</button>
       <button type="button" data-tab="flagged">Flagged sightings</button>
@@ -88,15 +87,6 @@
       </div>
     </section>
 
-    <section id="tab-checks" class="tab" hidden>
-      <div class="card">
-        <h2>Reads to check</h2>
-        <p class="muted">Plates the camera wasn't sure enough of. Compare each with its photo: a character can be missing or wrong. Until you reject one, police can find it like any other read. Typing the same plate under Training images counts as a check too. Opening this list and each photo is logged.</p>
-        <p id="checks-summary"></p>
-        <div id="checks-body"></div>
-      </div>
-    </section>
-
     <section id="tab-tuning" class="tab" hidden>
       <div class="card">
         <p id="tuning-status" class="muted">Loading&hellip;</p>
@@ -114,6 +104,9 @@
             <option value="todo" selected>Images to label</option><option value="done">Already labeled</option>
           </select></label>
         </div>
+        <p class="muted">Every photo comes up here once. One step does both: it checks the camera's read and labels the image for training. Save the plate as it is if it's right, or fix it if it isn't. Until a read is rejected, police can find it.</p>
+        <p id="checks-summary"></p>
+        <div id="checks-misread" hidden><p><span id="checks-misread-text"></span> <button id="checks-reject" type="button" class="danger">Reject them</button></p></div>
         <p id="training-progress" class="muted">Loading&hellip;</p>
         <div id="training-item" hidden>
           <canvas id="training-zoom" class="training-zoom" width="960" height="480" role="img" aria-label="Close-up of the plate"></canvas>
@@ -124,13 +117,20 @@
               <button type="submit">Save and next</button>
               <button id="training-skip" type="button" class="secondary">Skip</button>
               <button id="training-back" type="button" class="secondary">Back</button>
+              <button id="training-notplate" type="button" class="danger">Not a license plate</button>
               <button id="training-delete" type="button" class="danger">Can't read it, delete</button>
             </div>
           </form>
+          <p id="training-check" hidden><span class="warn small">Needs a check</span></p>
           <p id="training-guess" class="muted small"></p>
           <p class="muted small">Whole photo:</p>
           <img id="training-photo" class="photo" alt="Whole photo">
         </div>
+      </div>
+      <div id="checks-other" class="card" hidden>
+        <h2>Reads with no training image</h2>
+        <p class="muted">There is no image to label for these, so accept or reject the read itself. Opening this list and each photo is logged. <span id="checks-other-count"></span></p>
+        <div id="checks-body"></div>
       </div>
       <div class="card">
         <h2>Download for training</h2>

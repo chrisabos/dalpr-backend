@@ -198,7 +198,7 @@ def received(db: Session, bundle_id: str | None) -> None:
 
 def record_review(db: Session, sighting_id: str | None, plate: str | None) -> None:
     """Staff typed ``plate`` for this sighting's photo, or None when they couldn't read it (which means
-    the read isn't confirmed). Typing it again replaces the earlier answer."""
+    the read isn't confirmed), or ``checks.NOT_A_PLATE``: a wrong read, like any other. Typing it again replaces the earlier answer."""
     s = db.get(Sighting, sighting_id) if sighting_id else None
     if s is None or not s.bundle_id:
         return

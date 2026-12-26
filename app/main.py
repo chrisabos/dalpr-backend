@@ -493,6 +493,14 @@ def review(sighting_id: str, body: ReviewSightingIn, actor=Depends(admin), db: S
     return {"status": s.status.value}
 
 
+@app.post("/v1/admin/sightings/reject-misread")
+def reject_misread(actor=Depends(admin), db: Session = Depends(get_db)):
+    """Reject every read whose training image staff had already labeled with another plate."""
+    n = checks.reject_misread(db)
+    audit.record(db, action="sightings.misread_rejected", actor=actor, detail={"count": n})
+    return {"rejected": n}
+
+
 # ---------------------------------------------------------------- training images (app/training.py)
 
 def _training_image(db: Session, image_id: str) -> TrainingImage:
@@ -529,15 +537,27 @@ def training_image(image_id: str, actor=Depends(admin), db: Session = Depends(ge
 def label_training_image(image_id: str, body: TrainingLabelIn, actor=Depends(admin), db: Session = Depends(get_db)):
     row = _training_image(db, image_id)
     plate = services.normalize_plate(body.plate)
+    read = checks.settle(db, row, plate)
     if services.is_suppressed(db, plate):  # the camera misread it, so it wasn't caught earlier
         training.delete(db, row)
         audit.record(db, action="training.image_deleted", actor=actor, target=image_id, detail={"reason": "suppressed"})
-        return {"result": "deleted_suppressed"}
+        return {"result": "deleted_suppressed", "read": read}
     tuning.record_review(db, row.sighting_id, plate)
     row.plate, row.plate_region = plate, (body.plate_region or "").upper() or None
-    # The plate itself stays out of the audit log, which is kept forever.
-    audit.record(db, action="training.image_labeled", actor=actor, target=image_id)
-    return {"result": "labeled", "plate": row.plate, "plate_region": row.plate_region}
+    # The plate and the sighting's id stay out of the audit log, which is kept forever.
+    audit.record(db, action="training.image_labeled", actor=actor, target=image_id, detail={"read": read})
+    return {"result": "labeled", "read": read, "plate": row.plate, "plate_region": row.plate_region}
+
+
+@app.post("/v1/admin/training/images/{image_id}/not-a-plate")
+def not_a_plate(image_id: str, actor=Depends(admin), db: Session = Depends(get_db)):
+    """The camera took something else for a plate: reject its read, and keep the image out of training."""
+    row = _training_image(db, image_id)
+    read = checks.settle(db, row, checks.NOT_A_PLATE)
+    tuning.record_review(db, row.sighting_id, checks.NOT_A_PLATE)
+    training.delete(db, row)
+    audit.record(db, action="training.image_deleted", actor=actor, target=image_id, detail={"reason": "not_a_plate"})
+    return {"result": "deleted", "read": read}
 
 
 @app.delete("/v1/admin/training/images/{image_id}")
@@ -545,6 +565,7 @@ def delete_training_image(image_id: str, actor=Depends(admin), db: Session = Dep
     row = _training_image(db, image_id)
     if row.plate is None:  # deleted instead of labeled: staff couldn't confirm the camera's read
         tuning.record_review(db, row.sighting_id, None)
+        checks.settle(db, row, None)
     training.delete(db, row)
     audit.record(db, action="training.image_deleted", actor=actor, target=image_id, detail={"reason": "staff"})
     return {"result": "deleted"}
