@@ -55,6 +55,8 @@ class Settings:
 
     # --- Sighting validation ---
     max_sighting_age_days: int = field(default_factory=lambda: _env_int("MAX_SIGHTING_AGE_DAYS", 3))
+    # Reads the camera was less sure of than this (0-1) are marked for staff to check (app/checks.py).
+    check_below_confidence: float = field(default_factory=lambda: float(os.environ.get("CHECK_BELOW_CONFIDENCE", 0.95)))
     dedupe_window_seconds: int = field(default_factory=lambda: _env_int("DEDUPE_WINDOW_SECONDS", 600))
     dedupe_radius_m: float = field(default_factory=lambda: float(os.environ.get("DEDUPE_RADIUS_M", 200)))
     max_plausible_speed_kmh: float = field(default_factory=lambda: float(os.environ.get("MAX_SPEED_KMH", 300)))

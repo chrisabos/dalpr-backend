@@ -1,4 +1,4 @@
-// Operator console: scan heat map, latest plates, training images, verify agencies, review flagged sightings, suppress plates, refunds, drivers,
+// Operator console: scan heat map, latest plates, reads to check, training images, verify agencies, review flagged sightings, suppress plates, refunds, drivers,
 // finance, the audit log and portal accounts. Screens over the existing /v1/admin API.
 "use strict";
 
@@ -12,7 +12,7 @@
 
   function onTab(name) {
     while (objectUrls.length) URL.revokeObjectURL(objectUrls.pop());
-    const load = { home: loadHome, map: loadMap, recent: loadRecent, training: startTraining, tuning: loadTuning, agencies: loadAgencies, flagged: loadFlagged, suppress: loadSuppressed,
+    const load = { home: loadHome, map: loadMap, recent: loadRecent, checks: loadChecks, training: startTraining, tuning: loadTuning, agencies: loadAgencies, flagged: loadFlagged, suppress: loadSuppressed,
                    purchases: () => loadPurchases(""), drivers: loadDrivers, finance: loadFinance, audit: () => loadAudit({}),
                    accounts: loadAccounts, account: () => P.accountPanel($("tab-account")) }[name];
     if (load) load();
@@ -27,6 +27,7 @@
       $("home-stats").replaceChildren(
         stat(o.buyers_pending, "Agencies waiting", "agencies", o.buyers_pending > 0),
         stat(o.flagged_sightings, "Flagged sightings", "flagged", o.flagged_sightings > 0),
+        stat(o.sightings_to_check, "Reads to check", "checks", o.sightings_to_check > 0),
         stat(o.sightings_24h, "Sightings, last 24 h", "recent"), stat(o.purchases_24h, "Lookups, last 24 h", "purchases"),
         stat(o.drivers, "Drivers", "drivers"), stat(o.devices_seen_24h, "Cameras seen, last 24 h"),
         stat(o.active_taskings, "Active hotlist entries"));
@@ -64,10 +65,8 @@
 
   // ------------------------------------------------------------------ latest plates
 
-  async function loadRecent() {
-    try {
-      const rows = await api("GET", "/v1/admin/sightings/recent?limit=10");
-      $("recent-body").replaceChildren(P.table(["Uploaded", "Seen", "Plate", "Where", "Confidence", "Driver", "Status", "Photo", ""],
+  function sightingsTable(rows, reload, empty) {
+    return P.table(["Uploaded", "Seen", "Plate", "Where", "Confidence", "Driver", "Status", "Photo", ""],
         rows.map((s) => {
           const photoCell = el("td", {}, s.photo_url ? P.action("Show photo", async (btn) => {
             const url = URL.createObjectURL(await api("GET", s.photo_url));
@@ -79,21 +78,39 @@
             objectUrls.push(url);
             btn.replaceWith(P.scenePhoto(url, s.plate, s.scene_plate_box));
           }, "secondary") : null);
-          const review = (accept) => P.action(accept ? "Accept" : "Reject", async () => {
+          const review = (accept) => P.action(!accept ? "Reject" : s.needs_check ? "It's right" : "Accept", async () => {
             if (!accept && !window.confirm(`Reject this read of ${s.plate}? It won't be sold or paid.`)) return;
             await api("POST", `/v1/admin/sightings/${s.id}/review`, { accept });
-            notify(`Read of ${s.plate} ${accept ? "accepted" : "rejected"}.`); loadRecent();
+            notify(`Read of ${s.plate} ${accept ? "accepted" : "rejected"}.`); reload();
           }, accept ? "secondary" : "danger");
           return el("tr", {}, el("td", {}, ago(s.uploaded_at)), el("td", {}, when(s.observed_at)),
             el("td", {}, el("span", { class: "plate" }, s.plate), s.plate_region ? el("div", { class: "muted small" }, s.plate_region) : null),
             el("td", {}, s.jurisdiction, " ", P.link("map", () => { pendingFocus = { lat: s.lat, lon: s.lon }; showTab("map"); }),
               s.gps_locked === false ? el("div", { class: "warn small" }, s.gps_fix_age_s == null ? "no GPS lock" : `no GPS lock, last fix ${Math.round(s.gps_fix_age_s)} s old`) : null),
-            el("td", {}, s.confidence == null ? "" : `${Math.round(s.confidence * 100)}%`),
+            el("td", {}, s.confidence == null ? "" : `${Math.floor(s.confidence * 100)}%`),
             el("td", { class: "small" }, s.driver_email || s.contributor_id),
-            el("td", { class: `status-${s.status}` }, label(s.status), s.reason ? el("div", { class: "muted small" }, label(s.reason)) : null),
+            el("td", { class: `status-${s.status}` }, label(s.status), s.reason ? el("div", { class: "muted small" }, label(s.reason)) : null,
+              s.needs_check ? el("div", { class: "warn small" }, "Needs a check") : null,
+              s.needs_check && s.typed_plate ? el("div", { class: "muted small" }, `You typed ${s.typed_plate}`) : null),
             photoCell,
-            el("td", { class: "row-actions" }, s.status !== "accepted" ? review(true) : null, s.status !== "rejected" ? review(false) : null));
-        }), "No plates uploaded yet."));
+            el("td", { class: "row-actions" }, s.status !== "accepted" || s.needs_check ? review(true) : null, s.status !== "rejected" ? review(false) : null));
+        }), empty);
+  }
+
+  async function loadRecent() {
+    try {
+      const rows = await api("GET", "/v1/admin/sightings/recent?limit=10");
+      $("recent-body").replaceChildren(sightingsTable(rows, loadRecent, "No plates uploaded yet."));
+    } catch (e) { fail(e); }
+  }
+
+  // Reads the camera wasn't sure enough of. Each one checked makes room for the next.
+  async function loadChecks() {
+    try {
+      const r = await api("GET", "/v1/admin/sightings/to-check?limit=10");
+      $("checks-summary").textContent = r.total
+        ? `${r.total.toLocaleString()} to check${r.total > r.sightings.length ? `, the newest ${r.sightings.length} shown` : ""}. The camera was less than ${Math.round(r.below * 100)}% sure of these.` : "";
+      $("checks-body").replaceChildren(sightingsTable(r.sightings, loadChecks, `Nothing to check. Reads under ${Math.round(r.below * 100)}% confidence show up here.`));
     } catch (e) { fail(e); }
   }
 

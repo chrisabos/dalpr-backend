@@ -111,6 +111,7 @@ class Sighting(Base):
     gps_fix_age_s: Mapped[float | None] = mapped_column(Float)
     bundle_id: Mapped[str | None] = mapped_column(String(32))  # camera settings it was read with (app/tuning.py)
     look: Mapped[str | None] = mapped_column(String(8))  # clear, small, dark, washed or blurred, as the camera saw it
+    checked_at: Mapped[datetime | None] = mapped_column(DateTime)  # when staff accepted or rejected it (app/checks.py)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
     __table_args__ = (
