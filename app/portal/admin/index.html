@@ -30,6 +30,7 @@
       <button type="button" data-tab="home" class="active">Overview</button>
       <button type="button" data-tab="map">Scan map</button>
       <button type="button" data-tab="recent">Latest plates</button>
+      <button type="button" data-tab="checks">Reads to check</button>
       <button type="button" data-tab="training">Training images</button>
       <button type="button" data-tab="tuning">Camera tuning</button>
       <button type="button" data-tab="agencies">Agencies</button>
@@ -84,6 +85,15 @@
         </div>
         <p class="muted">The newest reads from every camera, whatever their status. Opening this list and each photo is logged. Reject a misread so it's never sold or paid.</p>
         <div id="recent-body"></div>
+      </div>
+    </section>
+
+    <section id="tab-checks" class="tab" hidden>
+      <div class="card">
+        <h2>Reads to check</h2>
+        <p class="muted">Plates the camera wasn't sure enough of. Compare each with its photo: a character can be missing or wrong. Until you reject one, police can find it like any other read. Typing the same plate under Training images counts as a check too. Opening this list and each photo is logged.</p>
+        <p id="checks-summary"></p>
+        <div id="checks-body"></div>
       </div>
     </section>
 

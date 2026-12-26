@@ -63,6 +63,7 @@ ADDED_COLUMNS = [
     ("tuning_counts", "steps", "JSON"),
     ("tuning_reviews", "unreadable", "BOOLEAN NOT NULL DEFAULT FALSE"),
     ("tuning_reviews", "look", "VARCHAR(8)"),
+    ("sightings", "checked_at", "TIMESTAMP"),
 ]
 
 

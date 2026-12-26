@@ -14,7 +14,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from starlette.background import BackgroundTask
 
-from . import audit, frames, marks, photos, scenes, services, taskings, training, tuning
+from . import audit, checks, frames, marks, photos, scenes, services, taskings, training, tuning
 from .auth import get_db, get_session_factory, hash_key, new_api_key, require_role
 from .db import init_db, utcnow
 from .models import (
@@ -488,7 +488,7 @@ def review(sighting_id: str, body: ReviewSightingIn, actor=Depends(admin), db: S
     s = db.get(Sighting, sighting_id)
     if s is None:
         raise HTTPException(404, "not found")
-    s.status = SightingStatus.accepted if body.accept else SightingStatus.rejected
+    checks.record(s, body.accept)
     audit.record(db, action="sighting.reviewed", actor=actor, target=s.id, detail={"accept": body.accept})
     return {"status": s.status.value}
 

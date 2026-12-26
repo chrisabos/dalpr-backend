@@ -15,7 +15,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from . import accounts, audit, goals, metrics, pricing, scenes, services, taskings, tuning
+from . import accounts, audit, checks, goals, metrics, pricing, scenes, services, taskings, tuning
 from .auth import current_user, get_db, hash_key, new_api_key, require_role
 from .config import settings
 from .db import utcnow
@@ -730,6 +730,7 @@ def admin_overview(_=Depends(admin), db: Session = Depends(get_db)):
     return {
         "buyers_pending": count(select(func.count()).select_from(BuyerProfile).where(BuyerProfile.status == BuyerStatus.pending)),
         "flagged_sightings": count(select(func.count()).select_from(Sighting).where(Sighting.status == SightingStatus.flagged)),
+        "sightings_to_check": checks.count(db),
         "sightings_24h": count(select(func.count()).select_from(Sighting).where(Sighting.created_at >= day)),
         "purchases_24h": count(select(func.count()).select_from(Purchase).where(Purchase.created_at >= day)),
         "drivers": count(select(func.count()).select_from(User).where(User.role == Role.contributor)),
@@ -874,17 +875,39 @@ def admin_recent_sightings(limit: int = 10, actor=Depends(admin), db: Session = 
     limit = min(max(limit, 1), 50)
     rows = db.execute(select(Sighting, User.email).join(User, User.id == Sighting.contributor_id, isouter=True)
                       .order_by(Sighting.created_at.desc(), Sighting.id.desc()).limit(limit)).all()
-    out = [{"id": s.id, "plate": s.plate, "plate_region": s.plate_region, "observed_at": s.observed_at,
-            "uploaded_at": s.created_at, "lat": s.lat, "lon": s.lon, "jurisdiction": s.jurisdiction,
-            "confidence": s.confidence, "gps_locked": s.gps_locked, "gps_fix_age_s": s.gps_fix_age_s,
-            "status": s.status.value, "reason": s.flag_reason,
-            "contributor_id": s.contributor_id, "driver_email": email,
-            "photo_url": f"/v1/admin/sightings/{s.id}/photo" if s.image_ref else None,
-            **scenes.link(db, s, f"/v1/admin/sightings/{s.id}/scene")} for s, email in rows]
-    audit.record(db, action="sightings.recent_viewed", actor=actor, target=None,
+    out = _sighting_rows(db, rows)
+    _audit_listed(db, "sightings.recent_viewed", actor, out)
+    return out
+
+
+def _sighting_rows(db: Session, rows) -> list[dict]:
+    sightings = [s for s, _ in rows]
+    marked, typed = checks.waiting(db, sightings), checks.typed(db, sightings)
+    return [{"id": s.id, "plate": s.plate, "plate_region": s.plate_region, "observed_at": s.observed_at,
+             "uploaded_at": s.created_at, "lat": s.lat, "lon": s.lon, "jurisdiction": s.jurisdiction,
+             "confidence": s.confidence, "gps_locked": s.gps_locked, "gps_fix_age_s": s.gps_fix_age_s,
+             "status": s.status.value, "reason": s.flag_reason,
+             "needs_check": s.id in marked, "typed_plate": typed.get(s.id),
+             "contributor_id": s.contributor_id, "driver_email": email,
+             "photo_url": f"/v1/admin/sightings/{s.id}/photo" if s.image_ref else None,
+             **scenes.link(db, s, f"/v1/admin/sightings/{s.id}/scene")} for s, email in rows]
+
+
+def _audit_listed(db: Session, action: str, actor, out: list[dict]) -> None:
+    audit.record(db, action=action, actor=actor, target=None,
                  detail={"count": len(out), "plates": [r["plate"] for r in out],
                          "sighting_ids": [r["id"] for r in out]})
-    return out
+
+
+@router.get("/v1/admin/sightings/to-check")
+def admin_sightings_to_check(limit: int = 10, actor=Depends(admin), db: Session = Depends(get_db)):
+    """Reads the camera was less than sure of that nobody has checked yet, newest first (app/checks.py)."""
+    rows = db.execute(select(Sighting, User.email).join(User, User.id == Sighting.contributor_id, isouter=True)
+                      .where(checks.needed()).order_by(Sighting.created_at.desc(), Sighting.id.desc())
+                      .limit(min(max(limit, 1), 50))).all()
+    out = _sighting_rows(db, rows)
+    _audit_listed(db, "sightings.to_check_viewed", actor, out)
+    return {"total": checks.count(db), "below": settings.check_below_confidence, "sightings": out}
 
 
 @router.post("/v1/admin/buyers/{user_id}/invite", status_code=201)
