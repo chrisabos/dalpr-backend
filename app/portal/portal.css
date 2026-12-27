@@ -61,6 +61,8 @@ button:disabled { opacity: .55; cursor: default; }
 .actions { display: flex; gap: 8px; }
 .row { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; }
 .row h2 { margin: 0; flex: 1; }
+.cutline { display: flex; align-items: center; gap: 12px; margin: 28px 0 12px; }
+.cutline::before, .cutline::after { content: ""; flex: 1; border-top: 3px dashed var(--ink); }
 .similar { list-style: none; margin: 0; padding: 0; }
 .similar li { padding: 10px 0; border-top: 1px solid var(--line); }
 .similar .row { justify-content: space-between; flex-wrap: wrap; margin: 0; }

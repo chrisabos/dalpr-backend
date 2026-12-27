@@ -185,11 +185,12 @@
     try {
       const a = await api("GET", `/v1/plates/${encodeURIComponent(plate)}/availability?purpose=${encodeURIComponent(purpose)}&similar=true`);
       if (!a.available) {
-        out.replaceChildren(el("p", {}, "Exact match: ", el("span", { class: "plate" }, a.plate),
+        out.replaceChildren(el("h3", {}, "Exact match"), el("p", {}, el("span", { class: "plate" }, a.plate),
           ` has no sighting available from the last ${a.lookback_days} days.`));
       } else {
         out.replaceChildren(
-          el("p", {}, "Exact match: ", el("span", { class: "plate" }, a.plate), ` was seen in the last ${a.lookback_days} days.`),
+          el("h3", {}, "Exact match"),
+          el("p", {}, el("span", { class: "plate" }, a.plate), ` was seen in the last ${a.lookback_days} days.`),
           lookupForm(a.plate, purpose, a.price_cents));
       }
       out.append(...similarPlates(a, purpose));
@@ -208,11 +209,12 @@
 
   // The camera may have misread the plate. These are leads for a person to check, never matches.
   function similarPlates(a, purpose) {
-    if (!a.similar || !a.similar.length) return [el("p", { class: "muted" }, "No similar plates to show.")];
+    const cut = el("h3", { class: "cutline" }, el("span", {}, "Close matches, not exact"));
+    if (!a.similar || !a.similar.length) return [cut, el("p", { class: "muted" }, "No close matches to show.")];
     const rows = a.similar.map((s) => {
-      const pick = el("button", { type: "button", class: "secondary", "aria-label": `Look up similar plate ${s.plate}` }, "Look up");
+      const pick = el("button", { type: "button", class: "secondary", "aria-label": `Look up close match ${s.plate}` }, "Look up");
       const row = el("li", {}, el("div", { class: "row" },
-        el("span", {}, el("span", { class: "plate" }, s.plate), " ", el("span", { class: "warn" }, "Similar, not exact")), pick));
+        el("span", {}, el("span", { class: "plate" }, s.plate), " ", el("span", { class: "warn" }, "Close, not exact")), pick));
       pick.addEventListener("click", () => {
         pick.hidden = true;
         const form = lookupForm(s.plate, purpose, s.price_cents, a.plate);
@@ -222,7 +224,7 @@
       return row;
     });
     return [
-      el("h3", {}, "Similar plates"),
+      cut,
       el("p", { class: "muted" }, `These are not ${a.plate}. They were seen in the last ${a.lookback_days} days and differ by a character or two, so one could be a misread of it, or a different car. Compare the photo before you treat one as a hit.`),
       el("ul", { class: "similar" }, rows),
       a.similar_more ? el("p", { class: "muted" }, `Only the closest ${a.similar.length} are shown.`) : "",
