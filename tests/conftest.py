@@ -140,7 +140,7 @@ def jpeg(tag: bytes = b"x", size: int = 0) -> bytes:
 def served(data: bytes) -> bytes:
     """What the server stores and serves for an uploaded photo: face-checked and re-encoded."""
     from app.photos import clean
-    return clean(data)[0]
+    return clean(data, lossless=True)[0]
 
 
 def report(client, headers, plate="ABC123", lat=AUSTIN_TX[0], lon=AUSTIN_TX[1], minutes_ago=5, **kw):

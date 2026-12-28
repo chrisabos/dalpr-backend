@@ -220,11 +220,38 @@
     objectUrls.push(url);
     img.src = url;
     await img.decode();
+    drawCloseUp();
+    f.plate.focus(); f.plate.select();
+  }
+
+  function drawCloseUp() {
+    const img = $("training-photo"), canvas = $("training-zoom"), ctx = canvas.getContext("2d", { willReadFrequently: true });
+    if (!img.naturalWidth) return;
     // Cameras frame the photo around the plate: centered, about 70% of the way down, a quarter of the width.
     const w = img.naturalWidth * 0.4, h = Math.min(w / 2, img.naturalHeight);
     const y = Math.min(Math.max(0, img.naturalHeight * 0.7 - h / 2), img.naturalHeight - h);
-    canvas.getContext("2d").drawImage(img, img.naturalWidth * 0.3, y, w, h, 0, 0, canvas.width, canvas.height);
-    f.plate.focus(); f.plate.select();
+    ctx.imageSmoothingQuality = "high";
+    ctx.drawImage(img, img.naturalWidth * 0.3, y, w, h, 0, 0, canvas.width, canvas.height);
+    if ($("training-brighten").checked) stretchLight(ctx, canvas.width, canvas.height);
+  }
+
+  // Spread the plate's own dark-to-light range over the full range. Measured on the middle of the close-up, where the
+  // plate is, so headlights around it don't count. Only what is on screen changes, never the stored image.
+  function stretchLight(ctx, w, h) {
+    const image = ctx.getImageData(0, 0, w, h), d = image.data, counts = new Uint32Array(256);
+    let n = 0;
+    for (let y = Math.round(h * 0.25); y < h * 0.75; y += 2) {
+      for (let x = Math.round(w * 0.22); x < w * 0.78; x += 2) {
+        const i = (y * w + x) * 4;
+        counts[Math.round(0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2])]++;
+        n++;
+      }
+    }
+    const level = (share) => { let sum = 0, v = 0; while (v < 255 && (sum += counts[v]) < n * share) v++; return v; };
+    const dark = level(0.02), light = level(0.98), gain = Math.min(255 / Math.max(light - dark, 1), 12);
+    if (gain < 1.15) return;
+    for (let i = 0; i < d.length; i++) if (i % 4 !== 3) d[i] = (d[i] - dark) * gain;
+    ctx.putImageData(image, 0, 0);
   }
 
   function saveTraining(ev) {
@@ -595,6 +622,7 @@
     $("map-zoom-out").addEventListener("click", () => scanMap && scanMap.zoom(0.5));
     $("map-fit").addEventListener("click", () => { if (scanMap) { scanMap.clearPin(); scanMap.fit(); } });
     $("recent-refresh").addEventListener("click", loadRecent);
+    $("training-brighten").addEventListener("change", drawCloseUp);
     $("training-filter").addEventListener("change", startTraining);
     $("training-form").addEventListener("submit", saveTraining);
     $("training-skip").addEventListener("click", () => trainingStep(1));

@@ -73,8 +73,9 @@ class Settings:
 
     # --- Plate photos (app/photos.py) ---
     photo_dir: str = field(default_factory=lambda: os.environ.get("PHOTO_DIR", "./photos"))
-    photo_max_bytes: int = field(default_factory=lambda: _env_int("PHOTO_MAX_BYTES", 300_000))
+    photo_max_bytes: int = field(default_factory=lambda: _env_int("PHOTO_MAX_BYTES", 1_500_000))
     photo_max_pixels: int = field(default_factory=lambda: _env_int("PHOTO_MAX_PIXELS", 1280 * 1280))
+    # For full photos. Plate photos are stored lossless.
     photo_jpeg_quality: int = field(default_factory=lambda: _env_int("PHOTO_JPEG_QUALITY", 80))
 
     # --- Full photos for police (app/scenes.py) ---
@@ -86,7 +87,7 @@ class Settings:
     # --- Training images (app/training.py): plate photos kept past retention to train the plate reader ---
     keep_training_images: bool = field(default_factory=lambda: os.environ.get("KEEP_TRAINING_IMAGES", "1") == "1")
     training_dir: str = field(default_factory=lambda: os.environ.get("TRAINING_DIR", "./training"))
-    # Stop collecting at this many images, so the store can't fill the disk (about 40 KB each).
+    # Stop collecting at this many images, so the store can't fill the disk (about 50 to 400 KB each).
     training_max_images: int = field(default_factory=lambda: _env_int("TRAINING_MAX_IMAGES", 20_000))
 
     # --- Training photos (app/frames.py): whole camera frames, from cameras whose owner turned them on ---
@@ -95,7 +96,7 @@ class Settings:
     training_frames_max: int = field(default_factory=lambda: _env_int("TRAINING_FRAMES_MAX", 2_000))
     training_frame_max_bytes: int = field(default_factory=lambda: _env_int("TRAINING_FRAME_MAX_BYTES", 4_800_000))  # the web proxy stops at 5 MB
     training_frame_max_pixels: int = field(default_factory=lambda: _env_int("TRAINING_FRAME_MAX_PIXELS", 4608 * 2592))
-    # Stop collecting while the disk has less than this left: the database is on the same one.
+    # Stop collecting these and training images while the disk has less than this left: the database is on the same one.
     training_frames_min_free_mb: int = field(default_factory=lambda: _env_int("TRAINING_FRAMES_MIN_FREE_MB", 5_000))
     training_frame_jpeg_quality: int = field(default_factory=lambda: _env_int("TRAINING_FRAME_JPEG_QUALITY", 85))
 

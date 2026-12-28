@@ -110,6 +110,7 @@
         <p id="training-progress" class="muted">Loading&hellip;</p>
         <div id="training-item" hidden>
           <canvas id="training-zoom" class="training-zoom" width="960" height="480" role="img" aria-label="Close-up of the plate"></canvas>
+          <label class="inline small"><input id="training-brighten" type="checkbox" checked> Brighten dark plates</label>
           <form id="training-form" class="grid">
             <label>Plate <input name="plate" class="plate-entry" required minlength="2" maxlength="16" spellcheck="false" autocomplete="off" autocapitalize="characters"></label>
             <label>State on the plate (optional) <input name="region" maxlength="2" pattern="[A-Za-z]{2}" title="Two letters, such as GA" spellcheck="false" autocomplete="off" autocapitalize="characters" placeholder="GA"></label>

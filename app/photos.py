@@ -1,4 +1,4 @@
-"""Plate photos: one small JPEG per plate, so a buyer can check a read with their own eyes.
+"""Plate photos: one small picture per plate, so a buyer can check a read with their own eyes.
 
 Rules (the same ones the sighting data follows, plus "latest only"):
 
@@ -19,6 +19,9 @@ Rules (the same ones the sighting data follows, plus "latest only"):
   result is stored. If the check can't run,
   the upload is refused (503) and the device retries later. Photos larger than
   ``PHOTO_MAX_PIXELS`` are refused before decoding.
+* Stored lossless, as PNG, whatever format came in. People type plates from these photos and the plate reader is
+  trained on them, and JPEG wipes out the faint characters of a dark plate. Photos from before that, and
+  the much larger full photos, are JPEGs.
 * Files are stored on local disk under ``PHOTO_DIR`` (a Docker volume in production), named by
   the sighting id only. The DB holds ``Sighting.image_ref`` = that file name. Clients never
   choose a path.
@@ -37,7 +40,8 @@ from sqlalchemy.orm import Session
 from .config import settings
 from .models import Sighting
 
-_ID = re.compile(r"^[0-9a-f]{32}$")
+_REF = re.compile(r"^[0-9a-f]{32}\.(jpg|png)$")
+PNG = b"\x89PNG\r\n\x1a\n"
 MAX_PLATE_SHARE = 0.25  # of the photo's area; a plate is about 5%, more if the edge of the view cut the photo
 
 
@@ -54,10 +58,9 @@ def photo_dir() -> Path:
 
 
 def _path(ref: str) -> Path:
-    name = ref[:-4] if ref.endswith(".jpg") else ref
-    if not _ID.match(name):  # never let a stored value become a path outside the photo dir
+    if not _REF.match(ref):  # never let a stored value become a path outside the photo dir
         raise ValueError(f"bad photo ref {ref!r}")
-    return photo_dir() / f"{name}.jpg"
+    return photo_dir() / ref
 
 
 def validate_jpeg(data: bytes, max_bytes: int | None = None) -> None:
@@ -66,6 +69,27 @@ def validate_jpeg(data: bytes, max_bytes: int | None = None) -> None:
         raise PhotoError(413, "photo_too_large", f"photo larger than {max_bytes} bytes")
     if len(data) < 128 or not data.startswith(b"\xff\xd8\xff") or b"\xff\xd9" not in data[-64:]:
         raise PhotoError(422, "not_jpeg", "photo must be a JPEG")
+
+
+def media_type(data: bytes) -> str:
+    return "image/png" if data.startswith(PNG) else "image/jpeg"
+
+
+def validate_photo(data: bytes) -> None:
+    """A plate photo: a PNG, or a JPEG from cameras before 0.22.0."""
+    if not data.startswith(PNG):
+        return validate_jpeg(data)
+    if len(data) > settings.photo_max_bytes:
+        raise PhotoError(413, "photo_too_large", f"photo larger than {settings.photo_max_bytes} bytes")
+    if _png_size(data) is None or b"IEND" not in data[-12:]:
+        raise PhotoError(422, "not_an_image", "photo must be a whole PNG or JPEG")
+
+
+def _png_size(data: bytes) -> tuple[int, int] | None:
+    """(width, height) from the PNG's header, without decoding the image."""
+    if len(data) < 33 or not data.startswith(PNG) or data[12:16] != b"IHDR":
+        return None
+    return int.from_bytes(data[16:20], "big"), int.from_bytes(data[20:24], "big")
 
 
 def _jpeg_size(data: bytes) -> tuple[int, int] | None:
@@ -123,8 +147,8 @@ def plate_area(w: int, h: int, box: tuple[float, float, float, float] | None = N
 
 
 def clean(data: bytes, *, keep_plate: bool = False, plate_box=None, plates=None, max_pixels: int | None = None,
-          quality: int | None = None) -> tuple[bytes, int]:
-    """Decode, blur any face, re-encode without metadata. Returns (jpeg, faces blurred).
+          quality: int | None = None, lossless: bool = False) -> tuple[bytes, int]:
+    """Decode, blur any face, re-encode without metadata. Returns (jpeg, or png if ``lossless``; faces blurred).
 
     ``keep_plate``: this is a camera's plate photo, so keep the plate in it sharp (``plate_area``).
     ``plates``: boxes to keep sharp in a whole picture, as fractions of it. ``max_pixels`` and ``quality``
@@ -136,9 +160,9 @@ def clean(data: bytes, *, keep_plate: bool = False, plate_box=None, plates=None,
     from . import faces
 
     max_pixels = max_pixels or settings.photo_max_pixels
-    size = _jpeg_size(data)
+    size = _png_size(data) or _jpeg_size(data)
     if size is None:
-        raise PhotoError(422, "not_jpeg", "photo must be a JPEG")
+        raise PhotoError(422, "not_an_image", "photo must be a PNG or JPEG")
     w, h = size
     if w < 8 or h < 8 or w * h > max_pixels:
         raise PhotoError(422, "bad_photo_size", f"photo must be at most {max_pixels} pixels")
@@ -150,8 +174,11 @@ def clean(data: bytes, *, keep_plate: bool = False, plate_box=None, plates=None,
         img, n = faces.blur_faces(img, keep)
     except faces.FaceCheckUnavailable:
         raise PhotoError(503, "face_check_unavailable", "photos can't be checked for faces right now; retry later")
-    ok, buf = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, quality or settings.photo_jpeg_quality,
-                                         cv2.IMWRITE_JPEG_OPTIMIZE, 1])
+    if lossless:
+        ok, buf = cv2.imencode(".png", img)
+    else:
+        ok, buf = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, quality or settings.photo_jpeg_quality,
+                                             cv2.IMWRITE_JPEG_OPTIMIZE, 1])
     if not ok:
         raise PhotoError(422, "not_jpeg", "photo could not be re-encoded")
     return buf.tobytes(), n
@@ -179,7 +206,7 @@ def attach(db: Session, s: Sighting, data: bytes, plate_box=None) -> tuple[str, 
     Returns ("stored" or "already_stored", faces the server blurred). Raises PhotoError 409 if a newer sighting of the plate
     already has a photo.
     """
-    validate_jpeg(data)
+    validate_photo(data)
     if s.image_ref:
         return "already_stored", 0
     newer = db.execute(select(Sighting.id).where(
@@ -187,9 +214,9 @@ def attach(db: Session, s: Sighting, data: bytes, plate_box=None) -> tuple[str, 
         Sighting.observed_at > s.observed_at).limit(1)).scalar_one_or_none()
     if newer:
         raise PhotoError(409, "newer_photo_exists", "a newer photo of this plate is already stored")
-    data, faces_blurred = clean(data, keep_plate=True, plate_box=plate_box)  # only a face-checked, re-encoded photo is ever written
+    data, faces_blurred = clean(data, keep_plate=True, plate_box=plate_box, lossless=True)  # only a face-checked, re-encoded photo is ever written
     # Write to a temp name then rename, so a half-written file is never served.
-    final = _path(s.id)
+    final = _path(f"{s.id}.png")
     tmp = final.with_suffix(".tmp")
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "wb") as f:

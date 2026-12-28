@@ -13,7 +13,8 @@ written to the audit log next to a sighting id.
 
 Not kept: images of suppressed plates (removed when a plate is suppressed, or labeled as one), and
 images from states whose rules set a retention shorter than the default, unless that state's rules say
-``"training_images": true``. ``TRAINING_MAX_IMAGES`` stops the store from filling the server's disk.
+``"training_images": true``. ``TRAINING_MAX_IMAGES`` and
+``TRAINING_FRAMES_MIN_FREE_MB`` stop the store from filling the server's disk.
 """
 from __future__ import annotations
 
@@ -22,6 +23,7 @@ import hashlib
 import io
 import os
 import re
+import shutil
 import time
 import zipfile
 from pathlib import Path
@@ -37,12 +39,16 @@ _ID = re.compile(r"^[0-9a-f]{32}$")
 _NO_DATE = 315_532_800  # 1980-01-01, the earliest date a zip can hold
 
 
-def _path(image_id: str) -> Path:
+def _path(image_id: str, new: bytes | None = None) -> Path:
+    """The image's file. Those from before plate photos were kept lossless are .jpg. ``new``: where to put this one."""
     if not _ID.match(image_id):
         raise ValueError(f"bad training image id {image_id!r}")
     d = Path(settings.training_dir)
     d.mkdir(parents=True, exist_ok=True)
-    return d / f"{image_id}.jpg"
+    png, jpg = d / f"{image_id}.png", d / f"{image_id}.jpg"
+    if new is not None:
+        return png if photos.media_type(new) == "image/png" else jpg
+    return jpg if jpg.exists() else png
 
 
 def allowed_in(code: str) -> bool:
@@ -67,8 +73,10 @@ def collect(db: Session, s: Sighting) -> bool:
     data = photos.read(s.image_ref)
     if data is None:
         return False
+    if shutil.disk_usage(photos.photo_dir()).free < settings.training_frames_min_free_mb * 1_000_000:
+        return False  # collect_missing picks it up once there is room, if the photo is still there
     row = TrainingImage(id=new_id(), sighting_id=s.id)
-    final = _path(row.id)
+    final = _path(row.id, data)
     tmp = final.with_suffix(".tmp")
     with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "wb") as f:
         f.write(data)
@@ -109,10 +117,10 @@ def unlink_purged(db: Session) -> int:
 
 def sweep_orphans(db: Session) -> int:
     """Delete files that have no row, e.g. after a crash. Recent ones may be uploads in progress."""
-    keep = {f"{i}.jpg" for (i,) in db.execute(select(TrainingImage.id).where(~TrainingImage.deleted))}
+    keep = {i for (i,) in db.execute(select(TrainingImage.id).where(~TrainingImage.deleted))}
     n = 0
     for p in Path(settings.training_dir).glob("*"):
-        if p.is_file() and p.name not in keep and time.time() - p.stat().st_mtime > 3600:
+        if p.is_file() and (p.stem not in keep or p.suffix == ".tmp") and time.time() - p.stat().st_mtime > 3600:
             p.unlink(missing_ok=True)
             n += 1
     return n
@@ -188,12 +196,12 @@ def export_zip(db: Session, out) -> int:
     for w in writers.values():
         w.writerow(["image_path", "plate_text", "plate_region"])
     n = 0
-    with zipfile.ZipFile(out, "w", zipfile.ZIP_STORED) as z:  # JPEGs don't compress further
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_STORED) as z:  # the images don't compress further
         for row in rows:
             data = read(row.id)
             if data is None:
                 continue
-            name = f"images/{row.id}.jpg"
+            name = f"images/{_path(row.id).name}"
             z.writestr(zipfile.ZipInfo(name), data)  # ZipInfo's default date is 1980: no capture date
             writers[split_for(row.plate)].writerow([name, row.plate, row.plate_region or ""])
             n += 1
