@@ -186,9 +186,9 @@ def submit_sightings(body: SightingBatch, background: BackgroundTasks, user=Depe
     return out
 
 
-async def _jpeg_body(request: Request, max_bytes: int) -> bytes:
-    if request.headers.get("content-type", "").split(";")[0].strip() != "image/jpeg":
-        raise HTTPException(415, "send the photo as image/jpeg")
+async def _photo_body(request: Request, max_bytes: int, types=("image/jpeg",)) -> bytes:
+    if request.headers.get("content-type", "").split(";")[0].strip() not in types:
+        raise HTTPException(415, f"send the photo as {' or '.join(types)}")
     body = bytearray()
     async for chunk in request.stream():
         body += chunk
@@ -199,10 +199,10 @@ async def _jpeg_body(request: Request, max_bytes: int) -> bytes:
 
 @app.put("/v1/sightings/{sighting_id}/photo")
 async def upload_photo(sighting_id: str, request: Request, user=Depends(contributor), db: Session = Depends(get_db)):
-    """Raw JPEG body (Content-Type: image/jpeg). One photo per plate: only the newest is kept.
+    """Raw PNG or JPEG body (Content-Type: image/png or image/jpeg); stored lossless. One photo per plate: only the newest is kept.
     Optional X-Plate-Box: where the plate is (photos.parse_plate_box), so the face check keeps it sharp."""
     from .config import settings
-    body = await _jpeg_body(request, settings.photo_max_bytes)
+    body = await _photo_body(request, settings.photo_max_bytes, ("image/png", "image/jpeg"))
     return await run_in_threadpool(services.upload_photo, db, user, sighting_id, body,
                                    photos.parse_plate_box(request.headers.get("x-plate-box")))
 
@@ -210,13 +210,13 @@ async def upload_photo(sighting_id: str, request: Request, user=Depends(contribu
 @app.put("/v1/sightings/{sighting_id}/scene")
 async def upload_scene(sighting_id: str, request: Request, user=Depends(contributor), db: Session = Depends(get_db)):
     """The full photo of a sighting (app/scenes.py), with every other plate already blurred by the camera.
-    Same body and header as the plate photo."""
+    Raw JPEG body; same header as the plate photo."""
     from .config import settings
     try:
         scenes.check_space()  # before taking the body
     except photos.PhotoError as e:
         raise services.ServiceError(e.status, e.code, e.message)
-    body = await _jpeg_body(request, settings.scene_max_bytes)
+    body = await _photo_body(request, settings.scene_max_bytes)
     return await run_in_threadpool(services.upload_scene, db, user, sighting_id, body,
                                    photos.parse_plate_box(request.headers.get("x-plate-box")))
 
@@ -257,9 +257,9 @@ def _note_upload(device, kept) -> None:
         device.last_jurisdiction = kept[-1].jurisdiction
 
 
-def _jpeg(data: bytes) -> Response:
+def _picture(data: bytes) -> Response:
     # private + no-store: buyers' browsers and proxies must not keep a copy past retention.
-    return Response(data, media_type="image/jpeg", headers={
+    return Response(data, media_type=photos.media_type(data), headers={
         "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff",
         "Content-Disposition": "inline", "Content-Security-Policy": "default-src 'none'"})
 
@@ -323,14 +323,14 @@ def list_purchases(limit: int = 200, user=Depends(buyer), db: Session = Depends(
 def get_purchase_photo(purchase_id: str, user=Depends(buyer), db: Session = Depends(get_db)):
     data = services.purchase_photo(db, user, purchase_id)
     db.commit()  # the view is audited before the photo leaves
-    return _jpeg(data)
+    return _picture(data)
 
 
 @app.get("/v1/purchases/{purchase_id}/scene")
 def get_purchase_scene(purchase_id: str, user=Depends(buyer), db: Session = Depends(get_db)):
     data = services.purchase_scene(db, user, purchase_id)
     db.commit()
-    return _jpeg(data)
+    return _picture(data)
 
 
 @app.get("/v1/purchases/{purchase_id}")
@@ -374,14 +374,14 @@ def get_tasking(tasking_id: str, user=Depends(buyer), db: Session = Depends(get_
 def get_tasking_photo(tasking_id: str, user=Depends(buyer), db: Session = Depends(get_db)):
     data = taskings.tasking_photo(db, user, tasking_id)
     db.commit()
-    return _jpeg(data)
+    return _picture(data)
 
 
 @app.get("/v1/taskings/{tasking_id}/scene")
 def get_tasking_scene(tasking_id: str, user=Depends(buyer), db: Session = Depends(get_db)):
     data = taskings.tasking_photo(db, user, tasking_id, scene=True)
     db.commit()
-    return _jpeg(data)
+    return _picture(data)
 
 
 @app.delete("/v1/taskings/{tasking_id}")
@@ -469,7 +469,7 @@ def admin_photo(sighting_id: str, actor=Depends(admin), db: Session = Depends(ge
         raise HTTPException(404, "no photo")
     audit.record(db, action="sighting.photo_viewed", actor=actor, target=s.plate, detail={"sighting_id": s.id})
     db.commit()
-    return _jpeg(data)
+    return _picture(data)
 
 
 @app.get("/v1/admin/sightings/{sighting_id}/scene")
@@ -480,7 +480,7 @@ def admin_scene(sighting_id: str, actor=Depends(admin), db: Session = Depends(ge
         raise HTTPException(404, "no full photo")
     audit.record(db, action="sighting.scene_viewed", actor=actor, target=s.plate, detail={"sighting_id": s.id})
     db.commit()
-    return _jpeg(data)
+    return _picture(data)
 
 
 @app.post("/v1/admin/sightings/{sighting_id}/review")
@@ -530,7 +530,7 @@ def training_image(image_id: str, actor=Depends(admin), db: Session = Depends(ge
         raise HTTPException(404, "the image file is missing")
     audit.record(db, action="training.image_viewed", actor=actor, target=image_id)
     db.commit()
-    return _jpeg(data)
+    return _picture(data)
 
 
 @app.post("/v1/admin/training/images/{image_id}/label")
@@ -656,7 +656,7 @@ def training_frame_image(frame_id: str, small: bool = False, actor=Depends(admin
         raise HTTPException(404, "the photo file is missing")
     audit.record(db, action="training.frame_viewed", actor=actor, target=frame_id)
     db.commit()
-    return _jpeg(frames.preview(data) if small else data)
+    return _picture(frames.preview(data) if small else data)
 
 
 @app.delete("/v1/admin/training/frames/{frame_id}")

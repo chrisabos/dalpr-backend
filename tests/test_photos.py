@@ -30,7 +30,7 @@ def test_buyer_sees_photo_of_purchased_sighting_and_view_is_audited(client):
     rep = client.get(f"/v1/purchases/{pid}", headers=b).json()
     assert rep["photo_url"] == f"/v1/purchases/{pid}/photo"
     img = client.get(rep["photo_url"], headers=b)
-    assert img.status_code == 200 and img.headers["content-type"] == "image/jpeg"
+    assert img.status_code == 200 and img.headers["content-type"] == "image/png"
     assert img.content == served(jpeg(b"car")) and "no-store" in img.headers["cache-control"]
     assert "purchase.photo_viewed" in actions(client, target="ABC123")
 
@@ -68,7 +68,7 @@ def test_only_the_latest_photo_per_plate_is_kept(client, photo_dir):
     assert put_photo(client, c1, old).status_code == 200
     b, _ = make_buyer(client)
     assert put_photo(client, c2, new, jpeg(b"new")).status_code == 200
-    assert sorted(p.name for p in photo_dir.iterdir()) == [f"{new}.jpg"]           # old one deleted
+    assert sorted(p.name for p in photo_dir.iterdir()) == [f"{new}.png"]           # old one deleted
     assert put_photo(client, c1, old).json()["error"] == "newer_photo_exists"       # can't come back
     pid = buy(client, b).json()["purchase_id"]
     assert client.get(f"/v1/purchases/{pid}/photo", headers=b).content == served(jpeg(b"new"))
@@ -83,8 +83,8 @@ def test_upload_rules(client):
     sid = report(client, c)["sighting_id"]
     assert put_photo(client, other, sid).status_code == 404                         # not your sighting
     assert put_photo(client, c, sid, b"GIF89a" + b"x" * 500).status_code == 422     # not a JPEG
-    assert put_photo(client, c, sid, jpeg(size=400_000)).status_code == 413
-    assert client.put(f"/v1/sightings/{sid}/photo", headers={**c, "Content-Type": "image/png"},
+    assert put_photo(client, c, sid, jpeg(size=1_600_000)).status_code == 413
+    assert client.put(f"/v1/sightings/{sid}/photo", headers={**c, "Content-Type": "image/webp"},
                       content=jpeg()).status_code == 415
 
 
@@ -149,7 +149,7 @@ def test_server_blurs_faces_the_device_missed_and_audits_it(client, photo_dir, m
     sid = report(client, c)["sighting_id"]
     r = put_photo(client, c, sid, cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 95])[1].tobytes())
     assert r.status_code == 200 and r.json()["faces_blurred_by_server"] == 1
-    stored = cv2.imread(str(photo_dir / f"{sid}.jpg"))
+    stored = cv2.imread(str(photo_dir / f"{sid}.png"))
     assert stored[20:90, 20:80].std() < img[20:90, 20:80].std() / 3      # face area destroyed
     assert "sighting.photo_faces_blurred" in actions(client, target="ABC123")
 
@@ -161,7 +161,7 @@ def test_photo_is_reencoded_without_metadata(client, photo_dir):
     c, _ = make_contributor(client, "f@example.com")
     sid = report(client, c)["sighting_id"]
     assert put_photo(client, c, sid, data[:2] + exif + data[2:]).status_code == 200
-    assert b"GPS-SECRET" not in (photo_dir / f"{sid}.jpg").read_bytes()
+    assert b"GPS-SECRET" not in (photo_dir / f"{sid}.png").read_bytes()
 
 
 def test_no_face_check_means_upload_is_refused_and_retried(client, photo_dir, monkeypatch):
@@ -171,7 +171,7 @@ def test_no_face_check_means_upload_is_refused_and_retried(client, photo_dir, mo
     c, _ = make_contributor(client, "f@example.com")
     sid = report(client, c)["sighting_id"]
     r = put_photo(client, c, sid, jpeg(b"car"))
-    assert r.status_code == 503 and not any(photo_dir.glob("*.jpg"))      # 5xx: the device keeps it and retries
+    assert r.status_code == 503 and not any(photo_dir.glob("*.*"))      # 5xx: the device keeps it and retries
 
 
 def test_huge_or_broken_images_are_refused_before_decoding(client):
@@ -212,7 +212,7 @@ def _uploaded(client, photo_dir, monkeypatch, found, headers=None, size=(320, 19
     sid = report(client, c)["sighting_id"]
     data = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 95])[1].tobytes()
     assert put_photo(client, {**c, **(headers or {})}, sid, data).status_code == 200
-    return img, cv2.imread(str(photo_dir / f"{sid}.jpg"))
+    return img, cv2.imread(str(photo_dir / f"{sid}.png"))
 
 
 def _sharp(sent, stored, box):
@@ -282,3 +282,79 @@ def test_each_plate_in_a_whole_picture_stays_sharp_unless_a_face_is_on_it(monkey
     faces.blur_faces(img, plates)
     assert (img[50:100, 50:150] == before[50:100, 50:150]).all()
     assert (img[50:100, 320:380] != before[50:100, 320:380]).any()
+
+
+# ------------------------------------------------------------------ lossless
+def noisy_png():
+    import cv2
+    img = np.random.default_rng(5).integers(0, 40, (384, 640, 3), dtype=np.uint8)   # dark, like a plate at night
+    return img, cv2.imencode(".png", img)[1].tobytes()
+
+
+def test_a_png_is_kept_pixel_for_pixel_up_to_the_check_plates_screen(client, photo_dir, training_dir):
+    import cv2
+    img, data = noisy_png()
+    c, _ = make_contributor(client, "f@example.com")
+    sid = report(client, c)["sighting_id"]
+    r = client.put(f"/v1/sightings/{sid}/photo", headers={**c, "Content-Type": "image/png"}, content=data)
+    assert r.status_code == 200, r.text
+    item, = client.get("/v1/admin/training/images", headers=ADMIN).json()
+    for url in (f"/v1/admin/sightings/{sid}/photo", item["image_url"]):
+        got = client.get(url, headers=ADMIN)
+        assert got.headers["content-type"] == "image/png"
+        assert (cv2.imdecode(np.frombuffer(got.content, np.uint8), cv2.IMREAD_COLOR) == img).all()
+    assert [p.suffix for p in training_dir.iterdir()] == [".png"]
+
+
+def test_a_jpeg_from_an_older_camera_loses_nothing_more(client, photo_dir):
+    import cv2
+    sent = cv2.imencode(".jpg", noisy_png()[0], [cv2.IMWRITE_JPEG_QUALITY, 70])[1]
+    c, _ = make_contributor(client, "f@example.com")
+    sid = report(client, c)["sighting_id"]
+    put_photo(client, c, sid, sent.tobytes())
+    assert (cv2.imread(str(photo_dir / f"{sid}.png")) == cv2.imdecode(sent, cv2.IMREAD_COLOR)).all()
+
+
+def test_bad_pngs_are_refused_and_metadata_is_dropped(client, photo_dir):
+    import cv2
+    import zlib
+    c, _ = make_contributor(client, "f@example.com")
+    sid = report(client, c)["sighting_id"]
+    _, data = noisy_png()
+    send = lambda d: client.put(f"/v1/sightings/{sid}/photo", headers={**c, "Content-Type": "image/png"}, content=d)
+    assert send(data[:-200]).status_code == 422                                      # cut short
+    big = cv2.imencode(".png", np.zeros((2000, 2000, 3), np.uint8))[1].tobytes()
+    assert send(big).json()["error"] == "bad_photo_size"
+    text = b"tEXtComment\x00GPS-SECRET"
+    chunk = (len(text) - 4).to_bytes(4, "big") + text + zlib.crc32(text).to_bytes(4, "big")
+    assert send(data[:33] + chunk + data[33:]).status_code == 200
+    assert b"GPS-SECRET" not in (photo_dir / f"{sid}.png").read_bytes()
+
+
+def test_photos_stored_as_jpeg_before_still_work(client, Session, photo_dir, training_dir):
+    from app import training
+    from app.models import TrainingImage, new_id
+    c, _ = make_contributor(client, "f@example.com")
+    sid = report(client, c)["sighting_id"]
+    photo_dir.mkdir(exist_ok=True), training_dir.mkdir(exist_ok=True)
+    (photo_dir / f"{sid}.jpg").write_bytes(jpeg(b"old"))
+    with Session() as db:
+        db.get(Sighting, sid).image_ref = f"{sid}.jpg"
+        image = new_id()
+        db.add(TrainingImage(id=image, sighting_id=sid))
+        db.commit()
+        (training_dir / f"{image}.jpg").write_bytes(jpeg(b"old"))
+        photos.sweep_orphans(db), training.sweep_orphans(db)
+    for url in (f"/v1/admin/sightings/{sid}/photo", f"/v1/admin/training/images/{image}/image"):
+        got = client.get(url, headers=ADMIN)
+        assert got.content == jpeg(b"old") and got.headers["content-type"] == "image/jpeg"
+    assert client.delete(f"/v1/admin/training/images/{image}", headers=ADMIN).status_code == 200
+    assert not list(training_dir.iterdir())
+
+
+def test_no_training_copy_while_the_disk_is_nearly_full(client, monkeypatch):
+    from app.config import settings
+    monkeypatch.setattr(settings, "training_frames_min_free_mb", 10**9)
+    c, _ = make_contributor(client, "f@example.com")
+    put_photo(client, c, report(client, c)["sighting_id"])
+    assert client.get("/v1/admin/training/images", headers=ADMIN).json() == []

@@ -151,7 +151,7 @@ use Stripe PaymentIntents for buyers and Stripe Connect Express + Transfers for 
 | buyer | `GET /v1/purchases` | your own purchase history, no locations |
 | buyer | `GET /v1/purchases/{id}` | the one delivered sighting (audited), with `photo_url` when a photo is kept |
 | buyer | `GET /v1/purchases/{id}/photo` | the vehicle photo for that sighting, to check the read (audited) |
-| contributor | `PUT /v1/sightings/{id}/photo` | raw `image/jpeg` body ≤ 300 KB for one of your own sightings; optional `X-Plate-Box: x1,y1,x2,y2` (fractions of the photo) keeps the plate sharp in the face check |
+| contributor | `PUT /v1/sightings/{id}/photo` | raw `image/png` (or `image/jpeg`) body ≤ 1.5 MB for one of your own sightings; optional `X-Plate-Box: x1,y1,x2,y2` (fractions of the photo) keeps the plate sharp in the face check |
 | contributor | `PUT /v1/sightings/{id}/scene` | the full photo of one of your sightings, ≤ 1 MB, other plates already blurred; same `X-Plate-Box` header |
 | police agency | `GET /v1/purchases/{id}/scene`, `GET /v1/taskings/{id}/scene` | the full photo for a lookup or alert (audited); `scene_url` and `scene_plate_box` (where the plate is) come with the sighting |
 | camera key | `POST /v1/device/metrics` | daily totals: miles driven (meters), seconds online / moving / reading, plates confirmed / saved. Larger value per day is kept; no positions. Answers with how to count: `timezone` for its days, and `max_stop_s`, the longest stop that is still driving |
@@ -356,7 +356,7 @@ Older cameras don't send them and count as locked. `db.ADDED_COLUMNS` adds the c
 - **No location trails.** A lookup returns only the plate's single most recent sighting, never past locations.
   That sighting must be within the last 21 days and within its jurisdiction's retention period (checked at sale
   time, not just by the purge job). The lookback can never exceed retention. Buyers have a daily purchase cap.
-- **Plate photos follow the data's rules.** One small JPEG per sighting, uploaded by the device after the
+- **Plate photos follow the data's rules.** One small picture per sighting, stored lossless (PNG) so faint characters stay readable, uploaded by the device after the
   sighting is accepted (`app/photos.py`). **Only the newest photo of each plate is kept**: storing one deletes the
   plate's older photos, and an older one can't replace a newer one. A buyer sees a photo only for a completed,
   unrefunded purchase of that exact sighting, with the purpose still approved and the account still verified;
@@ -375,7 +375,7 @@ Older cameras don't send them and count as locked. `db.ADDED_COLUMNS` adds the c
   driver. It stays linked to its sighting only until the purge deletes that sighting. Images of suppressed
   plates are deleted, and states with a retention shorter than the default are left out (override per state with
   `"training_images"` in the rules file). Settings: `KEEP_TRAINING_IMAGES=0` stops collecting,
-  `TRAINING_MAX_IMAGES` (20,000) caps the store. Files live in the `training` Docker volume (`TRAINING_DIR`), which the
+  `TRAINING_MAX_IMAGES` (20,000) caps the store, and nothing is added while the disk has under `TRAINING_FRAMES_MIN_FREE_MB` (5,000) left. Files live in the `training` Docker volume (`TRAINING_DIR`), which the
   nightly database backup doesn't include, so download the labeled set now and then.
 - **Training photos show the whole view, so nothing says where they came from.** A camera whose owner turns it on
   sends one whole frame about once a minute while driving (`app/frames.py`). It is never a sighting, never matched to a
