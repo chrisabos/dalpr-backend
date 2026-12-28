@@ -16,9 +16,9 @@ from .config import settings
 from .models import Sighting, SightingStatus
 
 MIN_LENGTH = 5   # one change to a shorter plate already covers too many unrelated cars
-MAX_RESULTS = 10
+MAX_RESULTS = 20
 
-# Characters plate readers mix up. Two of these swaps still count as close; other changes only once.
+# Characters plate readers mix up. Swaps of these rank as closer than other changes.
 LOOKALIKES = {frozenset(p) for p in (
     "0O", "0D", "0Q", "OD", "OQ", "DQ", "1I", "1L", "1T", "1J", "IL", "IT", "17", "14", "2Z", "27", "4A", "5S", "6G",
     "68", "7T", "7Z", "8B", "38", "3B", "CG", "UV", "VY", "MN", "KX", "EF", "PR", "HM", "HN")}
@@ -27,14 +27,16 @@ LOOKALIKES = {frozenset(p) for p in (
 def closeness(typed: str, other: str) -> int | None:
     """How far ``other`` is from ``typed``, smallest first, or None when they aren't close (or are equal).
 
-    1: one look-alike swapped. 2: two look-alikes swapped. 3: one other character changed, missing or extra."""
+    1: one look-alike swapped. 2: two look-alikes swapped. 3: one other character changed, missing or extra.
+    4: two characters changed, one of them a look-alike. 5: any two characters changed."""
     if typed == other:
         return None
     if len(typed) == len(other):
         diff = [frozenset(p) for p in zip(typed, other) if p[0] != p[1]]
-        if len(diff) <= 2 and all(d in LOOKALIKES for d in diff):
-            return len(diff)
-        return 3 if len(diff) == 1 else None
+        if len(diff) > 2:
+            return None
+        unlike = sum(d not in LOOKALIKES for d in diff)
+        return len(diff) if not unlike else 3 if len(diff) == 1 else 3 + unlike
     short, long = sorted((typed, other), key=len)
     if len(long) - len(short) == 1 and any(long[:i] + long[i + 1:] == short for i in range(len(long))):
         return 3

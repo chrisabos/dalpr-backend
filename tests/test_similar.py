@@ -23,9 +23,12 @@ def plates(r):
     ("ABC1234", "ABC1239", 3),     # one unrelated character
     ("ABC1234", "ABC123", 3),      # one missing
     ("ABC1234", "ABC12X34", 3),    # one extra
-    ("ABC1234", "ABC1299", None),  # two unrelated characters
-    ("ABC1234", "A8C1239", None),  # a look-alike and an unrelated one
-    ("ABC1234", "BAC1234", None),
+    ("ABC1234", "A8C1239", 4),     # a look-alike and an unrelated one
+    ("ABC1234", "ABC1299", 5),     # two unrelated characters
+    ("ABC1234", "BAC1234", 5),     # two swapped around
+    ("ABC1234", "ABC1999", None),  # three changed
+    ("ABC1234", "A8C1999", None),  # three, one a look-alike
+    ("ABC1234", "ABX123", None),   # one missing and one changed
     ("ABC1234", "ABC12", None),
 ])
 def test_closeness(typed, other, expected):
@@ -35,11 +38,11 @@ def test_closeness(typed, other, expected):
 
 def test_similar_plates_are_listed_apart_from_the_exact_answer_closest_first(client):
     c, _ = make_contributor(client, "a@example.com")
-    for p in ("ABC1239", "A8C1234", "XYZ9999"):
+    for p in ("ABC1299", "A8C1239", "ABC1239", "A8C1234", "XYZ9999"):
         assert report(client, c, plate=p)["result"] == "accepted"
     h, _, _ = make_agency(client)
     r = check(client, h, "abc-1234")
-    assert plates(r) == ["A8C1234", "ABC1239"]
+    assert plates(r) == ["A8C1234", "ABC1239", "A8C1239", "ABC1299"]
     body = r.json()
     assert body["plate"] == "ABC1234" and body["available"] is False and body["similar_more"] is False
     assert '"lat"' not in r.text and '"observed_at"' not in r.text  # where and when only come with a lookup
@@ -76,7 +79,7 @@ def test_similar_plates_follow_the_same_rules_as_a_lookup(client, monkeypatch):
 def test_short_plates_get_none_and_long_lists_are_cut(client):
     c, _ = make_contributor(client, "a@example.com")
     report(client, c, plate="ABC2")
-    for ch in "ACDEFGHJKLMN":
+    for ch in "ABCDEFGHJKLMNPQRSTUVW":
         report(client, c, plate=f"XYZ123{ch}")
     h, _, _ = make_agency(client)
     assert plates(check(client, h, "ABC1")) == []
