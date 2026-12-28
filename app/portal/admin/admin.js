@@ -402,7 +402,10 @@
               const email = window.prompt(`Email for ${b.organization_name}'s portal administrator`, b.email);
               if (!email) return;
               const r = await api("POST", `/v1/admin/buyers/${b.user_id}/invite`, { email: email.trim() });
-              $("agency-link").replaceChildren(P.secretBox(`Invite for ${r.account.email}`, r.invite_url, "Emailed too. Works once, for 7 days."));
+              if (r.linked_existing) {  // no invite link: they keep the sign-in they have
+                $("agency-link").replaceChildren();
+                notify(`${r.account.email} now runs ${b.organization_name} with the sign-in they already have.`);
+              } else $("agency-link").replaceChildren(P.secretBox(`Invite for ${r.account.email}`, r.invite_url, "Emailed too. Works once, for 7 days."));
             }, "secondary")))),
         status === "pending" ? "No agencies waiting." : "None."));
     } catch (e) { fail(e); }
