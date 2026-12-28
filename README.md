@@ -224,6 +224,13 @@ The public home page is at `/` and the shared sign-in page at `/signin/` (both i
 describes the product for agencies and drivers. `/signin/` opens the only portal an account is linked to, or
 lets the person choose when it's linked to more than one.
 
+### Demo for sales meetings
+
+`/demo/` is the agency portal's real screens with made-up plates, places and people: no sign-in, and no way to reach
+live data (`app/demo/demo.js` answers every request in the browser tab; reloading starts over). It isn't linked from
+the site. For a meeting with no internet, make a one-file copy that opens in any browser:
+`python -m app.demo_page dalpr-demo.html`. Both are built from the current portal pages (`app/demo_page.py`).
+
 ### One account, several portals
 
 An account can open any mix of the agency portal, the driver portal and the operator console with one email,

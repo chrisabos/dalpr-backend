@@ -7,14 +7,14 @@ from pathlib import Path
 
 from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from starlette.background import BackgroundTask
 
-from . import audit, checks, frames, marks, photos, scenes, services, taskings, training, tuning
+from . import audit, checks, demo_page, frames, marks, photos, scenes, services, taskings, training, tuning
 from .auth import get_db, get_session_factory, hash_key, new_api_key, require_role
 from .db import init_db, utcnow
 from .models import (
@@ -127,6 +127,29 @@ def portal_root():
 
 
 app.mount("/portal", StaticFiles(directory=_PORTAL_DIR, html=True), name="portal")
+
+
+# Sales demo of the agency portal with made-up data (app/demo_page.py). No sign-in, and no way to reach real data.
+_DEMO_HEADERS = {**_PORTAL_HEADERS, "X-Robots-Tag": "noindex, nofollow", "Content-Security-Policy":
+                 _PORTAL_HEADERS["Content-Security-Policy"].replace("connect-src 'self'", "connect-src 'none'")}
+_DEMO_FILES = {"demo.js": "text/javascript", "demo.css": "text/css"}
+
+
+@app.get("/demo", include_in_schema=False)
+def demo_root():
+    return RedirectResponse("/demo/", status_code=308)
+
+
+@app.get("/demo/", include_in_schema=False)
+def demo():
+    return HTMLResponse(demo_page.page(), headers=_DEMO_HEADERS)
+
+
+@app.get("/demo/{name}", include_in_schema=False)
+def demo_file(name: str):
+    if name not in _DEMO_FILES:
+        raise HTTPException(404)
+    return FileResponse(demo_page.DEMO_DIR / name, media_type=_DEMO_FILES[name], headers=_DEMO_HEADERS)
 
 
 @app.get("/health")

@@ -1,0 +1,9 @@
+/* The strip above the portal on the demo page (app/demo_page.py). */
+.demo-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 16px; background: #111; color: #fff; }
+.demo-bar b { color: #ffe600; }
+.demo-bar p { margin: 0; flex: 1 1 320px; }
+.demo-bar button { background: #ffe600; border-color: #ffe600; color: #111; }
+.demo-bar button.quiet { background: none; border-color: #fff; color: #fff; }
+.demo-bar button:focus-visible { outline: 2px solid #fff; }
+#demo-say { flex: 1 0 100%; font-weight: 600; }
+#demo-say:empty { display: none; }
