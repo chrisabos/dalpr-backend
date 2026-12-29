@@ -47,7 +47,6 @@ SPACE: dict[str, tuple[list, object]] = {
     # ends; the steps either side stay near one pixel, and make up for a lens that focuses a little off.
     "lens_position": ([0.08, 0.11, 0.14], 0.11),
     "target_luma": ([80, 110, 140], 110),
-    "min_confidence": ([0.2, 0.3, 0.4, 0.5, 0.6], 0.5),
     "vote_frames": ([1, 3, 6, 10], 3),
     "vote_wait_s": ([0.5, 1.0, 2.0, 4.0], 1.0),
     "ocr_red_channel": ([False, True], True),
@@ -60,6 +59,9 @@ SPACES = {
     "day": SPACE,
     "night": {"night_shutter_us": ([2000, 4000, 8000], 4000), **{k: v for k, v in SPACE.items() if k != "shutter_us"}},
 }
+# Decided by the operator, so not tried: sent with every bundle, so cameras with an older default follow it too.
+# (The score could only ever argue for a lower bar: it never counts what the extra wrong reads cost.)
+FIXED = {"min_confidence": 0.7}
 LIGHTS = {"day": 2, "night": 1}   # name -> id of its tuning_state row (1 was there first, from drives after dark)
 # How a plate looked in the camera's picture, and how far one that the first scan found then got (dalpr-device
 # device/looks.py and finds.py): no text read, text but never confident enough, or read.
@@ -356,7 +358,7 @@ def plan(db: Session, by_light: bool) -> dict:
         now = running(db, light)
         if not _state(db, light).enabled:
             now = now[:1]
-        out += [{"id": b.id, "light": light, "settings": b.settings} for b in now]
+        out += [{"id": b.id, "light": light, "settings": {**b.settings, **FIXED}} for b in now]
     return {"rotate_s": ROTATE_S, "bundles": out}
 
 
@@ -411,7 +413,7 @@ def _summary(db: Session, light: str) -> dict:
         if not b.is_best and not (v["needs_found"] or v["needs_reviews"] or now[0].id == b.id):
             v["chance_better"] = round(chance_better(t[now[0].id], t[b.id]), 2)
         bundles.append(v)
-    return {"light": light, "defaults": {k: d for k, (_, d) in SPACES[light].items()}, "enabled": state.enabled, "round": state.round,
+    return {"light": light, "defaults": {**{k: d for k, (_, d) in SPACES[light].items()}, **FIXED}, "enabled": state.enabled, "round": state.round,
             "at_maximum": len(now) == 1 and state.enabled, "bundles": bundles, "steps": steps(db, now),
             "first_scan": marks.score(db, light),
             "past": [_view(b, t[b.id]) for b in past]}

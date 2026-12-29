@@ -40,11 +40,16 @@ def read_plate(client, dev, bundle, plate="ABC123"):
     return r["sighting_id"]
 
 
+def changes(bundle):
+    """A bundle's own settings, without those every camera gets."""
+    return {k: v for k, v in bundle["settings"].items() if k not in tuning.FIXED}
+
+
 def test_first_plan_is_the_defaults_and_three_single_changes(client):
     _, dev = paired(client)
     p = sync(client, dev)
-    assert p["rotate_s"] == 180 and [len(b["settings"]) for b in p["bundles"]] == [0, 1, 1, 1]
-    assert len({next(iter(b["settings"])) for b in p["bundles"][1:]}) == 3   # three different settings
+    assert p["rotate_s"] == 180 and [len(changes(b)) for b in p["bundles"]] == [0, 1, 1, 1]
+    assert len({next(iter(changes(b))) for b in p["bundles"][1:]}) == 3   # three different settings
     assert sync(client, dev) == p                                           # the same until something is decided
 
 
@@ -125,7 +130,7 @@ def feed(client, Session, dev, rates):
 
 def test_climbs_to_the_best_bundle_and_stops(client, Session):
     _, dev = paired(client)
-    good = {"shutter_us": 250, "min_confidence": 0.3}
+    good = {"shutter_us": 250, "vote_frames": 6}
 
     def rates(s):  # each step towards ``good`` adds 10 points
         steps = 0
@@ -181,8 +186,8 @@ def test_needs_a_camera_key_and_staff(client):
 def test_day_and_night_are_judged_apart(client, Session):
     _, dev = paired(client)
     day, night = sync(client, dev)["bundles"], sync(client, dev, light="night")["bundles"]
-    assert {"shutter_us": 500} in [b["settings"] for b in day]
-    assert {"night_shutter_us": 2000} in [b["settings"] for b in night]
+    assert {"shutter_us": 500} in [changes(b) for b in day]
+    assert {"night_shutter_us": 2000} in [changes(b) for b in night]
     assert not {b["id"] for b in day} & {b["id"] for b in night}
     with Session() as db:   # at night the first trial is clearly worse
         for b in night:
@@ -190,7 +195,7 @@ def test_day_and_night_are_judged_apart(client, Session):
             db.get(TuningBundle, b["id"]).past_right = 0 if b is night[1] else 90
         db.commit()
     sync(client, dev, [(b["id"], 400, 300, 36000) for b in night])
-    assert summary(client, "night")["past"][0]["settings"] == night[1]["settings"]
+    assert summary(client, "night")["past"][0]["settings"] == changes(night[1])
     assert sync(client, dev)["bundles"] == day and not summary(client)["past"]      # still being tried by day
 
 
@@ -258,3 +263,18 @@ def test_steps_show_where_plates_are_lost(client, Session):
     expire(client, Session)
     check()                                                                 # totals outlive the sightings
     assert summary(client, "night")["steps"]["found"] == 0
+
+
+def test_every_camera_gets_the_operators_confidence_bar(client, Session):
+    """A test of another bar, begun before it was fixed, ends, and no bundle of the new round lowers it."""
+    _, dev = paired(client)
+    old = sync(client, dev)["bundles"]
+    with Session() as db:
+        db.get(TuningBundle, old[1]["id"]).settings = {"min_confidence": 0.4}
+        db.commit()
+    new = sync(client, dev)["bundles"]
+    assert new and all(b["settings"]["min_confidence"] == 0.7 for b in new)
+    light = old[1]["light"]
+    assert not {b["id"] for b in old if b["light"] == light} & {b["id"] for b in new}
+    assert {b["id"] for b in old if b["light"] != light} <= {b["id"] for b in new}
+    assert "min_confidence" not in tuning.SPACE and summary(client)["defaults"]["min_confidence"] == 0.7
