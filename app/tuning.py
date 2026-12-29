@@ -44,8 +44,10 @@ from .models import Sighting, TuningBundle, TuningCount, TuningReview, TuningSta
 SPACE: dict[str, tuple[list, object]] = {
     "shutter_us": ([250, 500, 1000, 2000], 1000),
     # Dioptres (1 / meters). 0.11 is the operator's choice of 5 to 50 m in focus, blur under a pixel at both
-    # ends; the steps either side stay near one pixel, and make up for a lens that focuses a little off.
-    "lens_position": ([0.08, 0.11, 0.14], 0.11),
+    # ends. 0.3 is a big step on purpose: it only helps if the lens really focuses farther than it is told, which
+    # ``dalpr focus-check`` measures exactly. (Smaller steps change the blur by under half a pixel.) It is also the
+    # most that cameras accept.
+    "lens_position": ([0.08, 0.11, 0.3], 0.11),
     "target_luma": ([80, 110, 140], 110),
     "vote_frames": ([1, 3, 6, 10], 3),
     "vote_wait_s": ([0.5, 1.0, 2.0, 4.0], 1.0),
@@ -362,8 +364,21 @@ def plan(db: Session, by_light: bool) -> dict:
     return {"rotate_s": ROTATE_S, "bundles": out}
 
 
-def _view(b: TuningBundle, t: Tally) -> dict:
-    return {"id": b.id, "round": b.round, "is_best": b.is_best, "status": b.status, "change": b.change,
+def _looks(db: Session, bundles: list[TuningBundle]) -> dict[str, dict[str, int]]:
+    """{bundle id: {look: plates found}}, for how many of a bundle's plates were blurred. Unlike the score, this
+    needs nobody to check a read."""
+    out: dict[str, dict[str, int]] = {b.id: {} for b in bundles}
+    for row in db.scalars(select(TuningCount).where(TuningCount.bundle_id.in_(list(out)))):
+        for k, n in (row.steps or {}).items():
+            look, _, stage = k.partition(".")
+            if stage:
+                out[row.bundle_id][look] = out[row.bundle_id].get(look, 0) + n
+    return out
+
+
+def _view(b: TuningBundle, t: Tally, looks: dict[str, int]) -> dict:
+    total = sum(looks.values())
+    return {"blurred": round(looks.get("blurred", 0) / total, 4) if total else None, "id": b.id, "round": b.round, "is_best": b.is_best, "status": b.status, "change": b.change,
             "settings": b.settings, "found": t.found, "read": t.read, "reviewed": t.reviewed, "right": t.right,
             "score": round(t.score, 4) if t.score is not None else None,
             "found_per_hour": round(t.per_hour, 1) if t.per_hour is not None else None,
@@ -404,10 +419,10 @@ def _summary(db: Session, light: str) -> dict:
     state, now = _state(db, light), running(db, light)
     past = list(db.scalars(select(TuningBundle).where(TuningBundle.status != RUNNING, TuningBundle.light == light)
                            .order_by(TuningBundle.round.desc(), TuningBundle.position).limit(60)))
-    t = tallies(db, now + past)
+    t, looks = tallies(db, now + past), _looks(db, now + past)
     bundles = []
     for b in now:
-        v = _view(b, t[b.id])
+        v = _view(b, t[b.id], looks[b.id])
         v["needs_found"] = max(0, MIN_FOUND - t[b.id].found)
         v["needs_reviews"] = max(0, MIN_REVIEWED - t[b.id].reviewed)
         if not b.is_best and not (v["needs_found"] or v["needs_reviews"] or now[0].id == b.id):
@@ -416,7 +431,7 @@ def _summary(db: Session, light: str) -> dict:
     return {"light": light, "defaults": {**{k: d for k, (_, d) in SPACES[light].items()}, **FIXED}, "enabled": state.enabled, "round": state.round,
             "at_maximum": len(now) == 1 and state.enabled, "bundles": bundles, "steps": steps(db, now),
             "first_scan": marks.score(db, light),
-            "past": [_view(b, t[b.id]) for b in past]}
+            "past": [_view(b, t[b.id], looks[b.id]) for b in past]}
 
 
 def set_enabled(db: Session, light: str, enabled: bool) -> None:
