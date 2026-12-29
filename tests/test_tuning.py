@@ -260,6 +260,10 @@ def test_steps_show_where_plates_are_lost(client, Session):
         dark = next(x for x in s["looks"] if x["look"] == "dark")
         assert dark == {"look": "dark", "found": 10, "text": 5, "read": 2, "reviewed": 2, "right": 0, "unreadable": 1}
     check()
+    assert {b["id"]: b["blurred"] for b in summary(client)["bundles"]}[plan[0]["id"]] == 0
+    report(plan[2], **{"clear.read": 1, "blurred.unread": 2, "blurred.read": 1, "kept": 2})
+    assert [b["blurred"] for b in summary(client)["bundles"]] == [0, 0, 0.75, None]
+    want.update(found=16, text=9, read=6, kept=5)
     expire(client, Session)
     check()                                                                 # totals outlive the sightings
     assert summary(client, "night")["steps"]["found"] == 0

@@ -322,8 +322,9 @@
   };
   const tuningCells = (b) => [el("td", {}, changeText(b)), el("td", {}, percent(b.score)), el("td", {}, b.found.toLocaleString()),
     el("td", {}, b.read.toLocaleString()), el("td", {}, `${b.right.toLocaleString()} of ${b.reviewed.toLocaleString()}`),
-    el("td", {}, b.found_per_hour == null ? "" : b.found_per_hour.toLocaleString())];
-  const TUNING_COLUMNS = ["Settings", "Score", "Found", "Read", "Right, of checked", "Found per hour"];
+    el("td", {}, b.found_per_hour == null ? "" : b.found_per_hour.toLocaleString()),
+    el("td", {}, percent(b.blurred))];
+  const TUNING_COLUMNS = ["Settings", "Score", "Found", "Read", "Right, of checked", "Found per hour", "Blurred"];
 
   const LIGHTS = { day: "Day", night: "Night" };
 
