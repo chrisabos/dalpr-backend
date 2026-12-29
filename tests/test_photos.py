@@ -226,6 +226,12 @@ def test_false_alarm_on_the_plate_leaves_it_sharp(client, photo_dir, monkeypatch
     assert not _sharp(sent, stored, (115, 70, 205, 105))      # the rest of what it found is still blurred
 
 
+def test_characters_taken_for_a_face_stay_sharp_however_sure_the_detector_is(client, photo_dir, monkeypatch):
+    # Size and place of the patch that hid the first two letters of a real plate: 60% of the plate's height.
+    sent, stored = _uploaded(client, photo_dir, monkeypatch, [(125, 124, 142, 148, 0.95)])
+    assert _sharp(sent, stored, PLATE) and _sharp(sent, stored, (120, 114, 146, 154))
+
+
 def test_clear_face_on_the_plate_is_blurred(client, photo_dir, monkeypatch):
     sent, stored = _uploaded(client, photo_dir, monkeypatch, [(110, 90, 210, 180, 0.88)])
     assert not _sharp(sent, stored, PLATE)

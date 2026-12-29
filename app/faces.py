@@ -10,8 +10,9 @@ metadata a modified client might have added). Only the result is stored.
 * Tuned to over-blur, like the device.
 * The plate stays sharp: at this low threshold YuNet now and then takes a plate, or a few characters
   on it, for a face. The caller says where the plate is (``photos.plate_area``) and that area is kept,
-  unless the detector is sure (``SURE_SCORE``) that there is a face on it: then the face is blurred,
-  plate or not, because the server can't trust the sender's word for what is there.
+  unless the detector is sure (``SURE_SCORE``) of a face there that is also large enough to be a real one
+  in front of the plate (``_in_front``): then the face is blurred, plate or not, because the server
+  can't trust the sender's word for what is there.
 * Fail closed: if the detector can't run, the upload is refused with 503 and the device keeps the
   photo and tries again later.
 
@@ -27,6 +28,7 @@ MODEL = Path(__file__).parent / "data" / "face_detection_yunet_2023mar.onnx"
 
 SCORE_THRESHOLD = 0.5     # YuNet's own default is 0.9; lower = blur more, miss less
 SURE_SCORE = 0.8          # clear faces score 0.84 or more; false alarms on plates scored 0.5 to 0.73 in tests
+MIN_FACE_VS_PLATE = 0.8   # a face in front of a plate looks at least about as tall as the plate (see _in_front)
 NMS_THRESHOLD = 0.3
 MIN_DETECT_WIDTH = 960    # enlarge smaller images to this width before detecting (finds small faces)
 MAX_UPSCALE = 3.0
@@ -104,6 +106,17 @@ def _overlap(a, b) -> bool:
     return min(a[2], b[2]) > max(a[0], b[0]) and min(a[3], b[3]) > max(a[1], b[1])
 
 
+def _in_front(face, plate) -> bool:
+    """Is ``face`` (x1, y1, x2, y2, score) a real face in front of ``plate``, not some of its characters?
+
+    A head is taller than a US plate (6 in), and one that hides part of a plate is nearer the camera, so
+    it looks taller still. Anything much smaller on the plate is letters or artwork, however sure the
+    detector is.
+    """
+    return (face[4] >= SURE_SCORE and _overlap(face, plate)
+            and face[3] - face[1] >= MIN_FACE_VS_PLATE * (plate[3] - plate[1]))
+
+
 def _boxes(protect) -> list:
     """One box, a list of them, or None, as a list."""
     if protect is None or len(protect) == 0:
@@ -144,7 +157,7 @@ def blur_faces(img, plate_box=None) -> tuple[object, int]:
     Raises FaceCheckUnavailable if the detector can't run: the caller must then drop the photo.
     """
     found = detect(img)
-    on_plate = [f[:4] for f in found if f[4] >= SURE_SCORE and any(_overlap(f, p) for p in _boxes(plate_box))]
+    on_plate = [f[:4] for f in found if any(_in_front(f, p) for p in _boxes(plate_box))]
     obscure(img, [f[:4] for f in found if f[:4] not in on_plate], plate_box)
     obscure(img, on_plate)
     return img, len(found)
