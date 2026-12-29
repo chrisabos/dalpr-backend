@@ -395,7 +395,7 @@ Older cameras don't send them and count as locked. `db.ADDED_COLUMNS` adds the c
 - **No faces in photos.** Devices blur faces before a photo is saved. The server checks again: every upload
   is decoded, run through the same YuNet face detector (`app/faces.py`), any face found is pixelated and
   blurred, and the photo is re-encoded without metadata before it is stored. The plate is kept sharp even if the
-  detector mistakes it for a face, unless it is sure (score 0.8 or more) there is a face on it. Photos over `PHOTO_MAX_PIXELS`
+  detector mistakes it for a face, unless it is sure (score 0.8 or more) of a face there about as tall as the plate or taller. Photos over `PHOTO_MAX_PIXELS`
   (1280×1280) are refused before decoding. A face the server had to blur is audited
   (`sighting.photo_faces_blurred`) so devices that skip the blur stand out. If the detector can't run the
   upload gets 503 and the device retries; a production server refuses to start without it.
