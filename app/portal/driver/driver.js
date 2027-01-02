@@ -121,7 +121,7 @@
         el("p", { class: "warn" }, "No camera found on this connection yet. Make sure this phone is on the same home Wi-Fi as the camera, and the camera has been on for 2 minutes. This checks again every few seconds."),
         el("p", { class: "muted small" }, "Still nothing? Try ",
           el("a", { href: "http://dalpr.local/", target: "_blank", rel: "noopener noreferrer" }, "http://dalpr.local"),
-          " (works if you left the hostname as dalpr in Imager)."));
+          ", or contact us."));
     }
     return el("div", {}, el("p", {}, cams.length === 1 ? "Found your camera:" : "Found these cameras on your Wi-Fi:"),
       el("ul", { class: "camera-links" }, cams.map((c) => el("li", {},
