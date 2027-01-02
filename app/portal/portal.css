@@ -82,7 +82,10 @@ dl.facts dd { margin: 0; }
 .photo { max-width: 100%; border-radius: 6px; border: 1px solid var(--line); display: block; margin-top: 8px; }
 .secret { margin-top: 12px; padding: 10px; border: 1px solid #e3c46a; background: var(--warn-bg); border-radius: 6px; }
 .secret code { display: block; margin-top: 6px; word-break: break-all; font-size: 13px; user-select: all; }
+.applications-count { margin-top: 14px; }
+.only-narrow { display: none; }
 @media (max-width: 700px) {
+  .only-narrow { display: inline; }
   .list thead { display: none; }
   .list tr { display: block; border-bottom: 1px solid var(--line); padding: 6px 0; }
   .list td { display: inline-block; border: none; padding: 2px 8px 2px 0; }

@@ -149,6 +149,12 @@ class Settings:
     launch_states: tuple = field(default_factory=lambda: tuple(
         s.strip().upper() for s in os.environ.get("LAUNCH_STATES", "").split(",") if s.strip()))
 
+    # Driver accounts come from approved applications (app/applications.py). Open sign-up through the API is for
+    # development and tests; on a server it is off unless this is 1.
+    driver_signup_open: bool = field(default_factory=lambda: os.environ.get(
+        "DRIVER_SIGNUP_OPEN", "0" if os.environ.get("APP_ENV") == "production" else "1") == "1")
+    max_applications_per_hour: int = field(default_factory=lambda: _env_int("MAX_APPLICATIONS_PER_HOUR", 10))  # per address
+
     # Per-jurisdiction overrides, JSON. See app/jurisdiction.py for the schema.
     jurisdiction_rules: dict = field(
         default_factory=lambda: json.loads(os.environ.get("JURISDICTION_RULES_JSON", "{}"))

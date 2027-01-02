@@ -16,6 +16,7 @@ from starlette.background import BackgroundTask
 
 from . import audit, checks, demo_page, frames, marks, photos, scenes, services, taskings, training, tuning
 from .auth import get_db, get_session_factory, hash_key, new_api_key, require_role
+from .config import settings
 from .db import init_db, utcnow
 from .models import (
     AuditLog, BuyerProfile, BuyerStatus, LedgerEntry, Purchase, Role, Sighting, SightingStatus, SuppressedPlate,
@@ -70,7 +71,8 @@ _PORTAL_HEADERS = {
 
 # The public home page and the shared sign-in page (app/site/) get the same strict headers.
 _SITE_DIR = Path(__file__).parent / "site"
-_SITE_PATHS = ("/", "/index.html", "/site.css", "/signin", "/signin/", "/signin/index.html", "/signin/signin.js")
+_SITE_PATHS = ("/", "/index.html", "/site.css", "/signin", "/signin/", "/signin/index.html", "/signin/signin.js",
+               "/drive", "/drive/", "/drive/drive.js")
 
 
 @app.middleware("http")
@@ -119,6 +121,21 @@ def signin_page():
 @app.get("/signin/signin.js", include_in_schema=False)
 def signin_js():
     return FileResponse(_SITE_DIR / "signin" / "signin.js", media_type="text/javascript")
+
+
+@app.get("/drive", include_in_schema=False)
+def drive_root():
+    return RedirectResponse("/drive/", status_code=308)
+
+
+@app.get("/drive/", include_in_schema=False)
+def drive_page():
+    return FileResponse(_SITE_DIR / "drive" / "index.html", media_type="text/html")
+
+
+@app.get("/drive/drive.js", include_in_schema=False)
+def drive_js():
+    return FileResponse(_SITE_DIR / "drive" / "drive.js", media_type="text/javascript")
 
 
 @app.get("/portal", include_in_schema=False)
@@ -173,6 +190,8 @@ def _create_user(db: Session, email: str, role: Role, **kw) -> tuple[User, str]:
 
 @app.post("/v1/contributors", response_model=SignupResponse, status_code=201)
 def signup_contributor(body: ContributorSignup, db: Session = Depends(get_db)):
+    if not settings.driver_signup_open:
+        raise HTTPException(403, "apply to drive at /drive/ first; approved drivers pair cameras in the driver portal")
     user, key = _create_user(db, body.email, Role.contributor, device_id=body.device_id)
     audit.record(db, action="contributor.signup", actor=user, target=user.id)
     return SignupResponse(user_id=user.id, api_key=key, status="active")

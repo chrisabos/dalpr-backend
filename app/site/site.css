@@ -120,6 +120,27 @@ h3 { font-size: 22px; line-height: 1.25; margin: 0 0 6px; }
 .site-foot .wrap { display: flex; justify-content: space-between; align-items: baseline; gap: 12px 32px; flex-wrap: wrap; }
 .foot-brand b { display: block; font-size: 34px; line-height: 1.2; font-weight: 800; letter-spacing: -.035em; }
 
+/* Driver application (drive/). */
+.apply { background: var(--card); border: 4px solid var(--edge); border-radius: 16px; padding: clamp(20px, 3vw, 34px); }
+.apply h2 { font-size: 30px; margin-bottom: 18px; }
+.apply form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
+.apply label { display: grid; gap: 5px; align-content: start; font-weight: 700; font-size: 16px; }
+.apply .wide { grid-column: 1 / -1; }
+.apply small { font-size: 15px; font-weight: 400; color: var(--muted); }
+.apply input:not([type="checkbox"]), .apply select, .apply textarea { width: 100%; font: inherit; font-size: 18px; font-weight: 400;
+  color: var(--ink); background: var(--bg); border: 2px solid var(--muted); border-radius: 9px; padding: 10px 12px; }
+.apply :is(input, select, textarea, button):focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
+.apply .check { display: flex; gap: 10px; align-items: center; font-weight: 400; }
+.apply .check input { width: 22px; height: 22px; flex: none; accent-color: var(--btn); }
+.apply button { font-family: inherit; font-size: 18px; cursor: pointer; }
+.apply button:disabled { opacity: .55; cursor: default; }
+.apply-error { margin: 0; font-weight: 700; color: light-dark(#a11d2b, #ff9a9f); }
+.apply-error:empty { display: none; }
+.apply-intro { align-items: start; }
+.apply-intro h1 { margin-bottom: 20px; }
+.apply-intro ol { padding-left: 22px; margin: 0 0 30px; }
+.apply-intro li { margin-bottom: 8px; }
+
 @media (max-width: 860px) {
   .two, .steps3, .grid3, .hero-body { grid-template-columns: minmax(0, 1fr); }
   .hero-body { gap: 0; margin-top: 14px; border-top-width: 8px; }
@@ -133,5 +154,6 @@ h3 { font-size: 22px; line-height: 1.25; margin: 0 0 6px; }
 @media (max-width: 600px) {
   .site-nav a:not(.btn) { display: none; }
   .cta .btn { flex: 1 1 100%; text-align: center; }
+  .apply form { grid-template-columns: minmax(0, 1fr); }
 }
 @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }

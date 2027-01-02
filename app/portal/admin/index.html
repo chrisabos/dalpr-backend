@@ -36,6 +36,7 @@
       <button type="button" data-tab="flagged">Flagged sightings</button>
       <button type="button" data-tab="suppress">Suppressed plates</button>
       <button type="button" data-tab="purchases">Lookups and refunds</button>
+      <button type="button" data-tab="applications">Driver applications</button>
       <button type="button" data-tab="drivers">Drivers</button>
       <button type="button" data-tab="finance">Finance</button>
       <button type="button" data-tab="audit">Audit log</button>
@@ -227,6 +228,37 @@
           <div class="actions"><button type="submit">Search</button></div>
         </form>
         <div id="purchases-body"></div>
+      </div>
+    </section>
+
+    <section id="tab-applications" class="tab" hidden>
+      <div class="card">
+        <h2>Camera places</h2>
+        <p id="places-summary">Loading&hellip;</p>
+        <p class="muted">A driver takes a place when you approve them, or when they have a camera paired. When every place is taken, nobody else can be approved or pair a first camera. Lowering the number takes nothing away from current drivers.</p>
+        <form id="places-form" class="grid">
+          <label>Most drivers with cameras <input name="limit" type="number" min="0" max="100000" inputmode="numeric" placeholder="No limit"></label>
+          <div class="actions"><button type="submit">Save</button></div>
+        </form>
+      </div>
+      <div class="card">
+        <h2>Applications</h2>
+        <form id="applications-filter" class="grid">
+          <label>Status <select name="status">
+            <option value="new" selected>New</option><option value="waitlist">Waiting list</option>
+            <option value="approved">Approved</option><option value="declined">Declined</option><option value="">All</option>
+          </select></label>
+          <label>Main city <select name="city"><option value="">All cities</option></select></label>
+          <label>Drives at least <select name="min_hours">
+            <option value="0">Any amount</option><option value="5">5 hours a week</option><option value="10">10 hours a week</option>
+            <option value="20">20 hours a week</option><option value="30">30 hours a week</option><option value="40">40 hours a week</option>
+          </select></label>
+          <label>Sort by <select name="sort"><option value="hours">Most driving</option><option value="newest">Newest</option></select></label>
+        </form>
+        <div id="applications-link"></div>
+        <p id="applications-count" class="muted applications-count"></p>
+        <div id="applications-body"></div>
+        <p class="muted small">Cities and hours are what people typed; nobody checks them. The form is at <a href="/drive/">/drive/</a>.</p>
       </div>
     </section>
 
