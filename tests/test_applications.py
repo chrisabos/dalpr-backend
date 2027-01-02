@@ -185,3 +185,10 @@ def test_delete_leaves_no_personal_details_in_the_audit_log(client):
     apply(client, "b@example.com")
     decide(client, "b@example.com", "approve")
     assert client.delete(f"{LIST}/{app_id(client, 'b@example.com')}", headers=ADMIN).status_code == 409
+
+
+def test_pages_dont_tell_drivers_to_build_a_camera(client):
+    for page in ("/", "/drive/", "/portal/driver/", "/portal/driver/driver.js"):
+        text = client.get(page).text
+        for words in ("BUILD.md", "build guide", "Build your own", "parts list", "Imager", "reflash"):
+            assert words not in text, (page, words)
