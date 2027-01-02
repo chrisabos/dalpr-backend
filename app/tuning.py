@@ -298,7 +298,8 @@ def _start_round(db: Session, light: str, settings: dict, next_up: list[tuple[di
 
 def _next_up(db: Session, light: str, settings: dict) -> list[tuple[dict, str]]:
     judged = {_key(s) for s in db.scalars(select(TuningBundle.settings).where(
-        TuningBundle.status.in_(JUDGED), TuningBundle.light == light))}
+        TuningBundle.status.in_(JUDGED), TuningBundle.light == light,
+        TuningBundle.round > _state(db, light).void_round))}
     left = [n for n in neighbours(settings, light) if _key(n[0]) not in judged]
     # One step per setting first, so a round doesn't spend all its trials on one setting.
     first, rest, names = [], [], set()
@@ -432,6 +433,18 @@ def _summary(db: Session, light: str) -> dict:
             "at_maximum": len(now) == 1 and state.enabled, "bundles": bundles, "steps": steps(db, now),
             "first_scan": marks.score(db, light),
             "past": [_view(b, t[b.id], looks[b.id]) for b in past]}
+
+
+def start_over(db: Session) -> None:
+    """The camera itself has changed (its focus corrected, its glass cleaned, a new lens), so what was measured before
+    says little about it now: test everything again, by day and by night, from the camera's default settings."""
+    for light in LIGHTS:
+        state = _state(db, light)
+        for b in running(db, light):
+            _end(b, "restarted")
+        state.void_round = state.round
+        db.flush()
+        _start_round(db, light, {}, _next_up(db, light, {}))
 
 
 def set_enabled(db: Session, light: str, enabled: bool) -> None:

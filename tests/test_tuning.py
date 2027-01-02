@@ -282,3 +282,23 @@ def test_every_camera_gets_the_operators_confidence_bar(client, Session):
     assert not {b["id"] for b in old if b["light"] == light} & {b["id"] for b in new}
     assert {b["id"] for b in old if b["light"] != light} <= {b["id"] for b in new}
     assert "min_confidence" not in tuning.SPACE and summary(client)["defaults"]["min_confidence"] == 0.7
+
+
+def test_start_over_after_the_camera_changed(client, Session):
+    """Both tests count from zero again, and what lost before the change is tried again."""
+    _, dev = paired(client)
+    sync(client, dev)
+    with Session() as db:
+        first = tuning.running(db, "day")
+        tuning._end(first[1], "worse")
+        lost, night = first[1].settings, [b.id for b in tuning.running(db, "night")]
+        db.commit()
+    assert client.post("/v1/admin/tuning/start-over").status_code in (401, 403)
+    r = client.post("/v1/admin/tuning/start-over", headers=ADMIN)
+    assert r.status_code == 200, r.text
+    day = of(r.json())
+    assert day["round"] == 2 and len(day["bundles"]) == 4 and not any(b["found"] for b in day["bundles"])
+    assert lost in [b["settings"] for b in day["bundles"]]
+    assert {b["status"] for b in day["past"]} == {"worse", "restarted"}
+    assert not set(night) & {b["id"] for b in of(r.json(), "night")["bundles"]}
+    assert {b["id"] for b in sync(client, dev)["bundles"]} == {b["id"] for b in day["bundles"]}

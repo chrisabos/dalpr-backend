@@ -723,6 +723,14 @@ def tuning_switch(body: tuning.TuningStateIn, actor=Depends(admin), db: Session 
     return tuning.summary(db)
 
 
+@app.post("/v1/admin/tuning/start-over")
+def tuning_start_over(actor=Depends(admin), db: Session = Depends(get_db)):
+    """For when the camera itself has changed: test everything again. Past rounds stay listed."""
+    tuning.start_over(db)
+    audit.record(db, action="tuning.started_over", actor=actor)
+    return tuning.summary(db)
+
+
 @app.post("/v1/admin/purchases/{purchase_id}/refund")
 def refund(purchase_id: str, body: RefundIn, actor=Depends(admin), db: Session = Depends(get_db)):
     p = services.refund_purchase(db, actor, purchase_id, body.reason)

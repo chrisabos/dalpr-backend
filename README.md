@@ -176,6 +176,7 @@ use Stripe PaymentIntents for buyers and Stripe Connect Express + Transfers for 
 | admin | `GET /v1/admin/training/marks/export` | zip of marked photos with `photos.csv` and `boxes.csv`, for dalpr-device `trainer.finder` |
 | admin | `GET /v1/admin/training/export` | zip of labeled images with `train.csv` and `val.csv` (`image_path,plate_text,plate_region`) |
 | admin | `GET /v1/admin/tuning`, `POST /v1/admin/tuning {"light", "enabled"}` | camera tuning: for day and for night: this round, past rounds, pause or resume |
+| admin | `POST /v1/admin/tuning/start-over` | after a change to the camera itself (focus, lens): test everything again |
 | admin | `POST /v1/admin/purchases/{id}/refund` | reversing ledger entries |
 | admin | `POST /v1/admin/retention/purge` | delete sightings past retention |
 | admin | `GET /v1/admin/audit`, `/v1/admin/audit/verify` | query log; verify hash chain |
