@@ -520,6 +520,8 @@ class TuningState(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     round: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    # What was judged in rounds up to this one no longer counts: the camera itself has changed since.
+    void_round: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
 
 
 class TuningBundle(Base):

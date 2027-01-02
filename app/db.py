@@ -60,6 +60,7 @@ ADDED_COLUMNS = [
     ("sightings", "look", "VARCHAR(8)"),
     ("tuning_bundles", "past_looks", "JSON"),
     ("tuning_bundles", "received", "INTEGER NOT NULL DEFAULT 0"),
+    ("tuning_state", "void_round", "INTEGER NOT NULL DEFAULT 0"),
     ("tuning_counts", "steps", "JSON"),
     ("tuning_reviews", "unreadable", "BOOLEAN NOT NULL DEFAULT FALSE"),
     ("tuning_reviews", "look", "VARCHAR(8)"),

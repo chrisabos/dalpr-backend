@@ -399,6 +399,11 @@
     try { showTuning(await api("POST", "/v1/admin/tuning", { light, enabled })); } catch (e) { fail(e); }
   }
 
+  async function startTuningOver() {
+    if (!window.confirm("Start the day and night tests over? Do this after changing the camera itself, such as its focus. Both begin again from the default settings and count from zero. Past results stay listed.")) return;
+    try { showTuning(await api("POST", "/v1/admin/tuning/start-over")); } catch (e) { fail(e); }
+  }
+
   // ------------------------------------------------------------------ agencies
 
   async function loadAgencies() {
@@ -699,6 +704,7 @@
     $("training-notplate").addEventListener("click", notAPlate);
     $("checks-reject").addEventListener("click", rejectMisread);
     $("tuning-review").addEventListener("click", () => showTab("training"));
+    $("tuning-start-over").addEventListener("click", startTuningOver);
     $("frames-more").addEventListener("click", () => loadFrames(true));
     $("suppress-form").addEventListener("submit", suppress);
     $("purchase-search").addEventListener("submit", (ev) => { ev.preventDefault(); loadPurchases(ev.target.plate.value.trim()); });
