@@ -13,7 +13,7 @@
   function onTab(name) {
     while (objectUrls.length) URL.revokeObjectURL(objectUrls.pop());
     const load = { home: loadHome, map: loadMap, recent: loadRecent, training: startTraining, tuning: loadTuning, agencies: loadAgencies, flagged: loadFlagged, suppress: loadSuppressed,
-                   purchases: () => loadPurchases(""), drivers: loadDrivers, finance: loadFinance, audit: () => loadAudit({}),
+                   purchases: () => loadPurchases(""), applications: openApplications, drivers: loadDrivers, finance: loadFinance, audit: () => loadAudit({}),
                    accounts: loadAccounts, account: () => P.accountPanel($("tab-account")) }[name];
     if (load) load();
   }
@@ -29,6 +29,7 @@
         stat(o.flagged_sightings, "Flagged sightings", "flagged", o.flagged_sightings > 0),
         stat(o.sightings_to_check, "Reads to check", "training", o.sightings_to_check > 0),
         stat(o.sightings_24h, "Sightings, last 24 h", "recent"), stat(o.purchases_24h, "Lookups, last 24 h", "purchases"),
+        stat(o.driver_applications_new, "New driver applications", "applications", o.driver_applications_new > 0),
         stat(o.drivers, "Drivers", "drivers"), stat(o.devices_seen_24h, "Cameras seen, last 24 h"),
         stat(o.active_taskings, "Active hotlist entries"));
     } catch (e) { fail(e); }
@@ -533,6 +534,72 @@
     } catch (e) { fail(e); }
   }
 
+  // ------------------------------------------------------------------ driver applications
+
+  function openApplications() {
+    $("applications-link").replaceChildren();
+    return loadApplications();
+  }
+
+  async function loadApplications() {
+    const f = $("applications-filter");
+    try {
+      const r = await api("GET", `/v1/admin/driver-applications?${q({ status: f.status.value, city: f.city.value, min_hours: f.min_hours.value, sort: f.sort.value })}`);
+      const p = r.places;
+      $("places-summary").replaceChildren(el("strong", {}, p.limit == null ? `${p.used} taken, no limit set` : `${p.used} of ${p.limit} taken`),
+        `. ${p.with_camera} driver${p.with_camera === 1 ? " has" : "s have"} a camera paired.`);
+      if (document.activeElement !== $("places-form").limit) $("places-form").limit.value = p.limit ?? "";
+      const city = f.city.value, cityName = f.city.selectedOptions[0].dataset.name;
+      const cities = r.cities.some((c) => c.key === city) || !city ? r.cities : [{ key: city, name: cityName, count: 0 }, ...r.cities];
+      f.city.replaceChildren(el("option", { value: "" }, "All cities"), ...cities.map((c) =>
+        el("option", { value: c.key, "data-name": c.name, selected: c.key === city }, `${c.name} (${c.count})`)));
+      const n = r.applications.length;
+      $("applications-count").textContent = n ? `${n} application${n === 1 ? "" : "s"}, ${r.applications.reduce((t, a) => t + a.hours_per_week, 0).toLocaleString()} driving hours a week in total.` : "";
+      $("applications-body").replaceChildren(P.table(["Name", "Main city", "Hours a week", "Driving", "Applied", "Status", ""],
+        r.applications.map(applicationRow), "No applications match."));
+    } catch (e) { fail(e); }
+  }
+
+  function applicationRow(a) {
+    const path = `/v1/admin/driver-applications/${a.id}`;
+    const invite = (url) => $("applications-link").replaceChildren(url
+      ? P.secretBox(`Sign-up link for ${a.name}`, url, `Send it to ${[a.email, a.phone].filter(Boolean).join(" or ")}. It works once, for 7 days.`)
+      : el("p", { class: "warn" }, `${a.name} already has an account. Tell them they can add a camera in the driver portal.`));
+    const move = (status, text, cls) => P.action(text, async () => {
+      if (a.status === "approved" && !window.confirm(`Take ${a.name}'s place back?${a.cameras ? ` Their ${a.cameras === 1 ? "camera stops" : `${a.cameras} cameras stop`} uploading now.` : ""}`)) return;
+      await api("POST", `${path}/status`, { status }); openApplications();
+    }, cls);
+    return el("tr", {},
+      el("td", {}, el("strong", {}, a.name), el("div", { class: "small" }, a.email), a.phone ? el("div", { class: "small" }, a.phone) : null,
+        a.note ? el("div", { class: "muted small" }, a.note) : null),
+      el("td", {}, `${a.city}, ${a.state}`), el("td", {}, String(a.hours_per_week), el("span", { class: "only-narrow" }, " h a week")),
+      el("td", {}, label(a.driving)), el("td", {}, when(a.applied_at)),
+      el("td", {}, { new: "New", waitlist: "Waiting list", approved: "Approved", declined: "Declined" }[a.status],
+        a.status !== "approved" ? null : el("div", { class: "muted small" }, a.invite_pending ? "Hasn't signed up yet"
+          : a.cameras ? `${a.cameras} camera${a.cameras === 1 ? "" : "s"}` : "No camera yet")),
+      el("td", {}, el("div", { class: "row-actions" },
+        a.status === "approved" ? null : P.action("Approve", async () => {
+          const r = await api("POST", `${path}/approve`);
+          notify(`${a.name} approved.`); await loadApplications(); invite(r.invite_url);
+        }),
+        a.status === "approved" && a.invite_pending ? P.action("New link", async () => invite((await api("POST", `${path}/link`)).invite_url), "secondary") : null,
+        a.status === "waitlist" ? null : move("waitlist", a.status === "approved" ? "Take place back" : "Waiting list", "secondary"),
+        a.status === "declined" || a.status === "approved" ? null : move("declined", "Decline", "danger"),
+        a.status === "declined" && !a.has_account ? P.action("Delete", async () => {
+          if (!window.confirm(`Delete ${a.name}'s application? It can't be brought back.`)) return;
+          await api("DELETE", path); openApplications();
+        }, "danger") : null)));
+  }
+
+  async function savePlaces(ev) {
+    ev.preventDefault();
+    const v = ev.target.limit.value.trim();
+    try {
+      await api("PUT", "/v1/admin/driver-places", { limit: v === "" ? null : Number(v) });
+      ev.target.limit.blur(); notify("Saved."); loadApplications();
+    } catch (e) { fail(e); }
+  }
+
   // ------------------------------------------------------------------ finance
 
   async function loadFinance() {
@@ -638,6 +705,9 @@
     $("audit-form").addEventListener("submit", (ev) => { ev.preventDefault(); loadAudit({ target: ev.target.target.value.trim(), actor_id: ev.target.actor_id.value.trim() }); });
     $("audit-verify").addEventListener("click", verifyChain);
     $("staff-form").addEventListener("submit", addStaff);
+    $("places-form").addEventListener("submit", savePlaces);
+    $("applications-filter").addEventListener("change", loadApplications);
+    $("applications-filter").addEventListener("submit", (ev) => ev.preventDefault());
     $("accounts-filter").addEventListener("change", loadAccounts);
   });
 

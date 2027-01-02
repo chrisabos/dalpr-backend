@@ -140,7 +140,8 @@ use Stripe PaymentIntents for buyers and Stripe Connect Express + Transfers for 
 
 | Who | Endpoint | What |
 |---|---|---|
-| anyone | `POST /v1/contributors` | sign up as contributor |
+| anyone | `POST /v1/driver-applications` | apply to drive |
+| anyone | `POST /v1/contributors` | sign up as contributor; off in production unless `DRIVER_SIGNUP_OPEN=1` |
 | anyone | `POST /v1/buyers` | apply as buyer (org, licence, state, declared purposes) → `pending` |
 | contributor | `POST /v1/sightings` | batch of up to 500 sightings; per-item `accepted/flagged/duplicate/rejected` |
 | contributor | `GET /v1/me/balance`, `/v1/me/earnings` | pending vs available earnings (never shows who bought) |
@@ -220,7 +221,7 @@ with no build step. They call the same `/v1` endpoints as the API, so every chec
 | Driver portal | `/portal/driver/` | Contributors (drivers) |
 | Operator console | `/portal/admin/` | Your own staff |
 
-The public home page is at `/` and the shared sign-in page at `/signin/` (both in `app/site/`). The home page
+The public home page is at `/`, the driver application form at `/drive/` and the shared sign-in page at `/signin/` (all in `app/site/`). The home page
 describes the product for agencies and drivers. `/signin/` opens the only portal an account is linked to, or
 lets the person choose when it's linked to more than one.
 
@@ -280,7 +281,7 @@ One sign-in system serves all three (`app/accounts.py`, `app/portal_api.py`):
 
 ### Driver portal
 
-- **Sign up** with email and password.
+- **Accounts come from applications** (see *Driver applications*). An approved driver gets a link to set a password.
 - **Cameras:** pair a camera by typing the 8-character code it shows, name it, remove it. Each camera gets its own
   API key, so removing one doesn't affect the others. Shows each camera's status, last upload, plates today, last
   state and software version.
@@ -306,6 +307,22 @@ image both labels it for training and settles the camera's read (the same plate 
 `CHECK_BELOW_CONFIDENCE`, 0.95, are marked until then; *Not a license plate* rejects the read and deletes the image); labeled images to download; suppressed plates; lookups search
 and refunds; drivers with cameras, balances and last-seen; finance totals and ledger check; the audit log with a
 chain check; and portal accounts (add staff, turn off, reset sign-in).
+
+### Driver applications
+
+People apply at `/drive/` with their main city, how many hours a week they drive and what for (`app/applications.py`).
+In the console's *Driver applications* tab, staff filter by city and hours, then approve, decline or put someone on the
+waiting list.
+
+- **Places:** staff set how many drivers may have a camera. An approved driver, or one with a camera paired, takes a
+  place. When all are taken, nobody can be approved or pair a first camera. No number means no limit.
+- **Approving** makes the driver account and shows a sign-up link to send (it works once, for 7 days). Someone who
+  already has an account gets the driver portal added to it.
+- **Taking a place back** revokes the driver's cameras, and they can't pair another until approved again.
+- **Open sign-up is off** in production (`POST /v1/signup/driver` and `POST /v1/contributors`), because anyone could
+  use it to get around the limit. `DRIVER_SIGNUP_OPEN=1` turns it back on.
+- Only states where drivers may sign up (`LAUNCH_STATES`) are offered. One address can send
+  `MAX_APPLICATIONS_PER_HOUR` (10). Declined applications can be deleted; the audit log holds no names or emails from them.
 
 ### Camera tuning
 

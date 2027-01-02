@@ -8,6 +8,7 @@ import json
 import secrets
 from collections import defaultdict
 from datetime import timedelta
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
@@ -15,13 +16,13 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from . import accounts, audit, checks, goals, metrics, pricing, scenes, services, taskings, tuning
+from . import accounts, applications, audit, checks, goals, metrics, pricing, scenes, services, taskings, tuning
 from .auth import current_user, get_db, hash_key, new_api_key, require_role
 from .config import settings
 from .db import utcnow
 from .models import (
-    Account, AccountPortal, AuditLog, BuyerProfile, BuyerStatus, Device, DriverHome, LedgerEntry, PairingRequest, Payout,
-    PortalRole, Purchase,
+    Account, AccountPortal, AuditLog, BuyerProfile, BuyerStatus, Device, DriverApplication, DriverHome, LedgerEntry,
+    PairingRequest, Payout, PortalRole, Purchase,
     PurchaseStatus, Role, SelectDriver, Sighting, SuppressedPlate, Tasking, TaskingAlert, TaskingStatus, User,
 )
 
@@ -61,6 +62,26 @@ class DriverSignupIn(BaseModel):
     password: str = Field(max_length=256)
     name: str | None = Field(default=None, max_length=128)
     home_state: str = Field(min_length=2, max_length=2)
+
+
+class ApplicationIn(BaseModel):
+    name: str = Field(min_length=2, max_length=128)
+    email: str = Field(max_length=320)
+    phone: str | None = Field(default=None, max_length=32)
+    city: str = Field(min_length=2, max_length=80, description="The city they drive in most")
+    state: str = Field(min_length=2, max_length=2)
+    hours_per_week: int = Field(ge=1, le=100)
+    driving: Literal[applications.DRIVING]
+    note: str | None = Field(default=None, max_length=500)
+    adult: Literal[True]
+
+
+class ApplicationStatusIn(BaseModel):
+    status: Literal["waitlist", "declined"]
+
+
+class PlacesIn(BaseModel):
+    limit: int | None = Field(ge=0, le=100_000)
 
 
 class AgencySignupIn(BaseModel):
@@ -296,6 +317,8 @@ def forgot(body: ForgotIn, request: Request, db: Session = Depends(get_db)):
 @router.post("/v1/signup/driver", status_code=201)
 def signup_driver(body: DriverSignupIn, request: Request, response: Response, db: Session = Depends(get_db)):
     _browser_only(request)
+    if not settings.driver_signup_open:
+        raise services.ServiceError(403, "apply_first", "driver accounts are by application; apply at /drive/")
     state = body.home_state.strip().upper()
     if state not in _driver_states():
         raise services.ServiceError(422, "state_not_open", "sign-up isn't open in your state yet")
@@ -306,6 +329,18 @@ def signup_driver(body: DriverSignupIn, request: Request, response: Response, db
                                    password=body.password)
     audit.record(db, action="contributor.signup", actor=user, target=user.id, detail={"via": "web", "account": acct.id})
     return _new_signin(db, response, body.email, body.password)
+
+
+@router.post("/v1/driver-applications", status_code=202)
+def apply_to_drive(body: ApplicationIn, request: Request, db: Session = Depends(get_db)):
+    """The form at /drive/. The answer is the same for a new and a known email."""
+    _browser_only(request)
+    state = body.state.strip().upper()
+    if state not in _driver_states():
+        raise services.ServiceError(422, "state_not_open", "applications aren't open in your state yet")
+    applications.check_rate(_caller_ip(request))
+    applications.submit(db, state=state, **body.model_dump(exclude={"state", "adult"}))
+    return {"ok": True}
 
 
 @router.post("/v1/signup/agency", status_code=201)
@@ -566,6 +601,7 @@ def my_devices(user=Depends(contributor), db: Session = Depends(get_db)):
 
 @router.post("/v1/me/devices/pair", status_code=202)
 def pair_device(body: PairIn, user=Depends(contributor), db: Session = Depends(get_db)):
+    applications.check_can_pair(db, user)
     try:
         req = accounts.claim_pairing(db, user, body.code, body.name)
     except services.ServiceError:
@@ -626,6 +662,7 @@ def nearby_cameras(request: Request, user=Depends(contributor), db: Session = De
 @router.post("/v1/me/devices/setup-code", status_code=201)
 def new_setup_code(request: Request, user=Depends(contributor), db: Session = Depends(get_db)):
     """A code to type on the camera's setup page. The camera redeems it for its own key."""
+    applications.check_can_pair(db, user)
     out = accounts.issue_setup_code(db, user)
     out["cameras"] = accounts.nearby_cameras(db, _caller_ip(request))
     return out
@@ -733,6 +770,7 @@ def admin_overview(_=Depends(admin), db: Session = Depends(get_db)):
         "sightings_to_check": checks.count(db, checks.needed()),
         "sightings_24h": count(select(func.count()).select_from(Sighting).where(Sighting.created_at >= day)),
         "purchases_24h": count(select(func.count()).select_from(Purchase).where(Purchase.created_at >= day)),
+        "driver_applications_new": count(select(func.count()).select_from(DriverApplication).where(DriverApplication.status == "new")),
         "drivers": count(select(func.count()).select_from(User).where(User.role == Role.contributor)),
         "devices_seen_24h": count(select(func.count()).select_from(Device).where(Device.revoked_at.is_(None),
                                                                                 Device.last_seen_at >= day)),
@@ -964,20 +1002,100 @@ def admin_link_portal(account_id: str, body: LinkPortalIn, actor=Depends(admin),
             raise HTTPException(404, "agency not found")
         accounts.link_portal(db, acct, PortalRole(body.role), body.agency_id, actor=actor)
     else:
-        if accounts.membership(acct, "driver") is not None:
-            raise services.ServiceError(409, "portal_linked", "this account already opens the driver portal")
-        # A driver record with the account's email that no sign-in opens yet (for example one made by
-        # `python -m device register`) is theirs: link it, so they see the cameras and pay already on it.
-        existing = db.execute(select(User).where(User.email == acct.email)).scalar_one_or_none()
-        if existing is not None and existing.role == Role.contributor and not _user_has_account(db, existing.id):
-            accounts.link_portal(db, acct, PortalRole.driver, existing.id, actor=actor)
-            return accounts.account_view(acct)
-        # Otherwise a new driver record. Its email must be unique among users; when the account's email is
-        # already another user record, the driver record gets a placeholder (the portal shows the account's).
-        user = _create_user(db, f"driver+{acct.id}@accounts.invalid" if existing else acct.email, Role.contributor)
-        audit.record(db, action="contributor.signup", actor=actor, target=user.id, detail={"via": "admin_link", "account": acct.id})
-        accounts.link_portal(db, acct, PortalRole.driver, user.id, actor=actor)
+        _open_driver_portal(db, acct, actor)
     return accounts.account_view(acct)
+
+
+def _open_driver_portal(db: Session, acct: Account, actor) -> str:
+    """Link the driver portal to an account that doesn't open it yet. Returns the driver's user id."""
+    if accounts.membership(acct, "driver") is not None:
+        raise services.ServiceError(409, "portal_linked", "this account already opens the driver portal")
+    # A driver record with the account's email that no sign-in opens yet (for example one made by
+    # `python -m device register`) is theirs: link it, so they see the cameras and pay already on it.
+    existing = db.execute(select(User).where(User.email == acct.email)).scalar_one_or_none()
+    if existing is not None and existing.role == Role.contributor and not _user_has_account(db, existing.id):
+        accounts.link_portal(db, acct, PortalRole.driver, existing.id, actor=actor)
+        return existing.id
+    # Otherwise a new driver record. Its email must be unique among users; when the account's email is
+    # already another user record, the driver record gets a placeholder (the portal shows the account's).
+    user = _create_user(db, f"driver+{acct.id}@accounts.invalid" if existing else acct.email, Role.contributor)
+    audit.record(db, action="contributor.signup", actor=actor, target=user.id, detail={"via": "admin_link", "account": acct.id})
+    accounts.link_portal(db, acct, PortalRole.driver, user.id, actor=actor)
+    return user.id
+
+
+# ---------------------------------------------------------------- driver applications (app/applications.py)
+
+def _driver_for(db: Session, app: DriverApplication, actor) -> str:
+    """The driver record for an approved applicant, with a sign-in that opens it. Returns its user id."""
+    acct = db.execute(select(Account).where(Account.email == app.email)).scalar_one_or_none()
+    if acct is not None:
+        if not acct.active:
+            raise services.ServiceError(409, "account_off", "this person's account is turned off; turn it on in the Accounts tab first")
+        m = accounts.membership(acct, "driver")
+        user_id = m[1] if m is not None else _open_driver_portal(db, acct, actor)
+    else:
+        user = db.execute(select(User).where(User.email == app.email)).scalar_one_or_none()
+        if user is None:
+            user = _create_user(db, app.email, Role.contributor)
+            audit.record(db, action="contributor.signup", actor=actor, target=user.id, detail={"via": "application"})
+        elif user.role != Role.contributor:
+            raise services.ServiceError(409, "email_taken", "this email belongs to an agency record with no sign-in; invite the agency first")
+        user_id = user.id
+        accounts.create_account(db, email=app.email, role=PortalRole.driver, user_id=user_id, name=app.name, created_by=actor.id)
+    if db.get(DriverHome, user_id) is None:
+        db.add(DriverHome(user_id=user_id, state=app.state))
+    return user_id
+
+
+def _invite_for(db: Session, app: DriverApplication, actor) -> str | None:
+    """A link to set a password, or None when they already have one and can just sign in."""
+    acct = db.execute(select(Account).where(Account.email == app.email)).scalar_one_or_none()
+    if acct is None or acct.password_hash is not None:
+        return None
+    return accounts.issue_link(db, acct, "invite", actor=actor)
+
+
+@router.get("/v1/admin/driver-applications")
+def admin_applications(status: Literal[applications.STATUSES] | None = None, city: str | None = None, min_hours: int = 0,
+                       sort: Literal["hours", "newest"] = "hours", _=Depends(admin), db: Session = Depends(get_db)):
+    return applications.listing(db, status=status, city=city, min_hours=min_hours, newest=sort == "newest")
+
+
+@router.put("/v1/admin/driver-places")
+def admin_set_places(body: PlacesIn, actor=Depends(admin), db: Session = Depends(get_db)):
+    """How many drivers may have a camera; null for no limit. Lowering it takes nothing away from current drivers."""
+    applications.set_limit(db, body.limit, actor)
+    return {"ok": True}
+
+
+@router.post("/v1/admin/driver-applications/{application_id}/approve")
+def admin_approve_application(application_id: str, actor=Depends(admin), db: Session = Depends(get_db)):
+    app = applications.get(db, application_id)
+    applications.approve(db, app, lambda: _driver_for(db, app, actor), actor)
+    return {"ok": True, "invite_url": _invite_for(db, app, actor)}
+
+
+@router.post("/v1/admin/driver-applications/{application_id}/status")
+def admin_application_status(application_id: str, body: ApplicationStatusIn, actor=Depends(admin), db: Session = Depends(get_db)):
+    applications.set_status(db, applications.get(db, application_id), body.status, actor)
+    return {"ok": True}
+
+
+@router.post("/v1/admin/driver-applications/{application_id}/link")
+def admin_application_link(application_id: str, actor=Depends(admin), db: Session = Depends(get_db)):
+    """A fresh invite link, for when the first one expired or got lost."""
+    app = applications.get(db, application_id)
+    url = _invite_for(db, app, actor) if app.status == "approved" else None
+    if url is None:
+        raise services.ServiceError(409, "no_invite", "only an approved driver who hasn't set a password yet needs a link")
+    return {"invite_url": url}
+
+
+@router.delete("/v1/admin/driver-applications/{application_id}")
+def admin_delete_application(application_id: str, actor=Depends(admin), db: Session = Depends(get_db)):
+    applications.delete(db, applications.get(db, application_id), actor)
+    return {"ok": True}
 
 
 @router.delete("/v1/admin/accounts/{account_id}/portals/{portal}")

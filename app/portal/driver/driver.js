@@ -217,32 +217,6 @@
     } catch (e) { fail(e); }
   }
 
-  // ------------------------------------------------------------------ sign-up
-
-  async function showSignup() {
-    let states = [];
-    try { states = (await api("GET", "/v1/signup/options")).driver_states || []; } catch (e) { /* shown below */ }
-    const stateSelect = el("select", { name: "home_state", required: true },
-      el("option", { value: "" }, "Choose your state"), states.map((s) => el("option", { value: s }, s)));
-    P.authCard(
-      el("h1", {}, "Become a driver"),
-      el("p", { class: "muted" }, "Put a camera on your dash and drive as you normally do. You must be 18 or older."),
-      el("p", { class: "warn" }, "Signing up here is unpaid for now. We're testing on the road and still building the payment system."),
-      P.form([
-        P.input("Your name", "name", { maxlength: 128, autocomplete: "name" }),
-        P.input("Email", "email", { type: "email", required: true, autocomplete: "username" }),
-        P.input("Password (12+ characters)", "password", { type: "password", required: true, minlength: 12, autocomplete: "new-password" }),
-        el("label", {}, "Home state", stateSelect),
-        el("p", { class: "muted small" }, states.length
-          ? "Sign-up is open only in these states for now."
-          : "Sign-up isn't open in any state yet."),
-        el("label", { class: "inline" }, el("input", { type: "checkbox", name: "agree", required: true }),
-          "I agree to the driver terms and privacy policy"),
-      ], "Create account", async (f) => {
-        P.route(await api("POST", "/v1/signup/driver", { name: f.name.value.trim() || null, email: f.email.value.trim(), password: f.password.value, home_state: f.home_state.value }));
-      }, el("p", { class: "small" }, P.link("I already have an account", () => P.showLogin()))));
-  }
-
   document.addEventListener("DOMContentLoaded", () => {
     showTab = P.tabs(onTab);
     $("pair-form").addEventListener("submit", pair);
@@ -253,7 +227,7 @@
   P.boot({
     roles: ["driver"],
     signinNote: "Drivers: see your cameras, earnings and payouts.",
-    signup: { linkText: "Create a driver account", show: showSignup },
+    signup: { linkText: "Apply to drive", show: () => { location.href = "/drive/"; } },
     onSignedIn: start,
     onSignedOut: () => { $("app").hidden = true; stopTimers(); },
   });

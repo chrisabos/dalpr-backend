@@ -484,6 +484,34 @@ class SelectDriver(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
+# ---------------------------------------------------------------- driver applications (app/applications.py)
+
+class DriverApplication(Base):
+    """Someone asking to drive. ``user_id`` is their driver record, once approved."""
+    __tablename__ = "driver_applications"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    email: Mapped[str] = mapped_column(String(320), unique=True)
+    name: Mapped[str] = mapped_column(String(128))
+    phone: Mapped[str | None] = mapped_column(String(32))
+    city: Mapped[str] = mapped_column(String(80))
+    city_key: Mapped[str] = mapped_column(String(96), index=True)
+    state: Mapped[str] = mapped_column(String(2))
+    hours_per_week: Mapped[int] = mapped_column(Integer)
+    driving: Mapped[str] = mapped_column(String(16))
+    note: Mapped[str | None] = mapped_column(String(500))
+    status: Mapped[str] = mapped_column(String(16), default="new", index=True)
+    user_id: Mapped[str | None] = mapped_column(String(32), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime)
+
+
+class DriverPlaces(Base):
+    """One row: how many drivers may have a camera. No row, or no number: no limit."""
+    __tablename__ = "driver_places"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    limit: Mapped[int | None] = mapped_column("max_drivers", Integer)
+
+
 # ---------------------------------------------------------------- camera tuning (app/tuning.py)
 
 class TuningState(Base):
